@@ -1,0 +1,13 @@
+# virtualenv
+.venv/
+__pycache__/
+*.pyc
+
+# the dataset itself: 92k PNGs + the .npy cache, ~530 MB.
+# data.py rebuilds the cache from the raw download in about a minute.
+data/raw/
+data/cache/
+data/*.zip
+
+# scratch area used to reconstruct the staged git history
+.stage_build/
