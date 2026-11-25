@@ -1,5 +1,5 @@
 """
-Layers (stage 2), written so every one of them obeys the same contract:
+Layers, written so every one of them obeys the same contract:
 
     out  = layer.forward(x)        caches whatever backward() will need
     dx   = layer.backward(dout)    dout = dL/d(out); returns dL/dx
@@ -43,13 +43,24 @@ class Linear(Layer):
     backward:  dout (N, d_out) -> dx (N, d_in), plus grads for W and b
     """
 
-    def __init__(self, d_in, d_out, weight_scale=None, rng=None, name=None):
+    def __init__(self, d_in, d_out, weight_scale=None, rng=None, name=None,
+                 init="he"):
         super().__init__()
         rng = rng or np.random.default_rng(0)
-        # Softmax regression works fine from zeros, but we keep a small random
-        # init available so the same class is reusable later.
+        # init="he"      -> std = sqrt(2 / d_in)   (for layers feeding a ReLU)
+        # weight_scale=k -> std = k                (explicit; k=0 means zeros)
+        #
+        # Where the 2 comes from: for z = sum_i w_i x_i with independent
+        # zero-mean terms, Var(z) = d_in * Var(w) * Var(x). Keeping activation
+        # variance constant across layers would want Var(w) = 1/d_in -- but
+        # ReLU then deletes half the distribution, and for z symmetric about 0,
+        # E[max(0,z)^2] = Var(z)/2. The factor 2 restores exactly that loss.
+        #
+        # Zero init is correct for single-layer softmax (convex, one optimum)
+        # and FATAL for an MLP: identical hidden units get identical gradients
+        # and stay identical forever, so 256 units would behave as 1.
         if weight_scale is None:
-            weight_scale = 0.01
+            weight_scale = np.sqrt(2.0 / d_in) if init == "he" else 0.01
         self.params["W"] = (rng.standard_normal((d_in, d_out)) * weight_scale).astype(np.float64)
         self.params["b"] = np.zeros(d_out, dtype=np.float64)
         self.d_in, self.d_out = d_in, d_out
@@ -90,6 +101,37 @@ class Linear(Layer):
 
     def out_shape(self, in_shape):
         return (in_shape[0], self.d_out)
+
+
+class ReLU(Layer):
+    """a = max(0, z), applied elementwise.
+
+    forward:   z (N, d) -> a (N, d)
+    backward:  dout (N, d) -> dz (N, d), which is dout masked by (z > 0)
+
+    No parameters, so nothing lands in self.grads. Backward is a MASK, not a
+    matrix product: gradient passes through units that were active in the
+    forward pass and is deleted everywhere else. A unit that was off
+    contributed nothing to the loss, so it receives nothing back.
+
+    The kink at exactly z = 0: the derivative does not exist there. The
+    subdifferential is the whole interval [0, 1] and any element is a valid
+    subgradient; we pick 0 by using a strict `> 0`. Numerically irrelevant
+    (z is a float sum of hundreds of terms, so exact 0.0 essentially never
+    happens), but it is exactly the point where finite differences break --
+    see the note in gradcheck about pre-activations near zero.
+
+    We cache the MASK rather than z itself: same information for backward,
+    one byte per entry instead of eight.
+    """
+
+    def forward(self, x):
+        mask = x > 0
+        self.cache["mask"] = mask
+        return x * mask
+
+    def backward(self, dout):
+        return dout * self.cache["mask"]
 
 
 class SoftmaxCrossEntropy:
@@ -196,3 +238,33 @@ class SoftmaxRegression:
         for layer in self.layers:
             for pname in layer.params:
                 yield layer, pname, layer.params[pname]
+
+
+class MLP:
+    """Stage 3: Linear -> ReLU -> Linear -> softmax cross-entropy.
+
+    Same container interface as SoftmaxRegression, so train.py, gradcheck.py
+    and tracer.py all work on it with no changes -- which is the payoff for
+    making every layer obey one forward/backward contract.
+    """
+
+    def __init__(self, d_in=1024, hidden=256, n_classes=46, seed=0):
+        rng = np.random.default_rng(seed)
+        self.layers = [
+            # He init: this one feeds a ReLU.
+            Linear(d_in, hidden, rng=rng, init="he", name=f"Linear({d_in}->{hidden})"),
+            ReLU(),
+            # The output layer feeds softmax, not ReLU, so the ReLU factor of 2
+            # does not apply. Xavier-ish (1/sqrt(n_in)) keeps the initial
+            # logits small, which keeps the initial loss near ln(46) instead
+            # of starting out wildly overconfident.
+            Linear(hidden, n_classes, weight_scale=np.sqrt(1.0 / hidden), rng=rng,
+                   name=f"Linear({hidden}->{n_classes})"),
+        ]
+        self.criterion = SoftmaxCrossEntropy()
+
+    forward = SoftmaxRegression.forward
+    loss = SoftmaxRegression.loss
+    backward = SoftmaxRegression.backward
+    predict = SoftmaxRegression.predict
+    param_items = SoftmaxRegression.param_items

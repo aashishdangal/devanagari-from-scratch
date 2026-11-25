@@ -15,8 +15,8 @@ import data
 import layers as layers_module
 import gradcheck
 import tracer as tracer_module
-from layers import SoftmaxRegression
-from optim import SGD
+from layers import SoftmaxRegression, MLP
+from optim import SGD, Momentum, Adam
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -106,17 +106,30 @@ def build_softmax(meta, seed=0):
                              weight_scale=0.0, seed=seed)
 
 
+def build_mlp(meta, seed=0, hidden=256):
+    return MLP(d_in=meta["n_pixels"], hidden=hidden,
+               n_classes=meta["n_classes"], seed=seed)
+
+
 # key -> (display title, builder, (optimizer, kwargs), needs_flat_input)
 MODELS = {
     "softmax":      ("Softmax regression (1 linear layer)", build_softmax,
                      ("sgd", {"lr": 0.15, "lr_decay": 0.95}), True),
+    "mlp":          ("MLP 1024-256-46, ReLU, plain SGD", build_mlp,
+                     ("sgd", {"lr": 0.15, "lr_decay": 0.95}), True),
+    "mlp_momentum": ("MLP 1024-256-46, ReLU, momentum 0.9", build_mlp,
+                     ("momentum", {"lr": 0.05, "mu": 0.9, "lr_decay": 0.92}), True),
+    "mlp_adam":     ("MLP 1024-256-46, ReLU, Adam", build_mlp,
+                     ("adam", {"lr": 1e-3, "lr_decay": 0.92}), True),
 }
 
-OPTIMS = {"sgd": SGD}
+OPTIMS = {"sgd": SGD, "momentum": Momentum, "adam": Adam}
 
 
 def build(args, meta, seed=0):
     _, builder, _, _ = MODELS[args.model]
+    if builder is build_mlp:
+        return builder(meta, seed=seed, hidden=args.hidden)
     return builder(meta, seed=seed)
 
 
@@ -129,6 +142,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--lr-decay", type=float, default=None)
     ap.add_argument("--optimizer", default=None, choices=sorted(OPTIMS))
+    ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--limit", type=int, default=None,
                     help="train on a subset (useful for the CNN in stage 4)")
     ap.add_argument("--seed", type=int, default=0)
