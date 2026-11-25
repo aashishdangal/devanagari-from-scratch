@@ -29,9 +29,10 @@ class SGD:
       generalizes. We get ~611 updates per epoch at batch 128 instead of 1.
     """
 
-    def __init__(self, lr=0.1, lr_decay=1.0):
+    def __init__(self, lr=0.1, lr_decay=1.0, weight_decay=0.0):
         self.lr = lr
-        self.lr_decay = lr_decay   # multiplied into lr at the end of each epoch
+        self.lr_decay = lr_decay
+        self.weight_decay = weight_decay   # multiplied into lr at the end of each epoch
 
     def step(self, model):
         for layer, pname, p in model.param_items():
@@ -41,6 +42,8 @@ class SGD:
                     f"{layer.name}.{pname} has no gradient -- is it still a TODO?")
             # In-place so we never reallocate a 1024x46 array 611 times an epoch.
             p -= self.lr * g.astype(p.dtype, copy=False)
+            if self.weight_decay and pname == "W":
+                p -= self.lr * self.weight_decay * p
 
     def end_epoch(self):
         self.lr *= self.lr_decay
@@ -72,8 +75,9 @@ class Momentum:
     interchangeably in papers and give different effective learning rates.
     """
 
-    def __init__(self, lr=0.1, mu=0.9, lr_decay=1.0):
+    def __init__(self, lr=0.1, mu=0.9, lr_decay=1.0, weight_decay=0.0):
         self.lr, self.mu, self.lr_decay = lr, mu, lr_decay
+        self.weight_decay = weight_decay
         self.v = {}          # one velocity buffer per parameter
 
     def _buf(self, key, like):
@@ -88,6 +92,8 @@ class Momentum:
             v *= self.mu
             v -= self.lr * g
             p += v
+            if self.weight_decay and pname == "W":
+                p -= self.lr * self.weight_decay * p
 
     def end_epoch(self):
         self.lr *= self.lr_decay
@@ -127,9 +133,17 @@ class Adam:
     division by zero when a gradient has been exactly 0 for a while.
     """
 
-    def __init__(self, lr=1e-3, b1=0.9, b2=0.999, eps=1e-8, lr_decay=1.0):
+    def __init__(self, lr=1e-3, b1=0.9, b2=0.999, eps=1e-8, lr_decay=1.0,
+                 weight_decay=0.0):
         self.lr, self.b1, self.b2, self.eps = lr, b1, b2, eps
         self.lr_decay = lr_decay
+        # DECOUPLED weight decay (AdamW). Putting L2 in the gradient instead
+        # means the decay term gets divided by sqrt(vhat) along with
+        # everything else, so parameters with large gradients receive LESS
+        # decay -- the opposite of what was intended. Applying it directly to
+        # the parameter keeps the shrinkage uniform and independent of
+        # gradient magnitude. Biases are left alone, as with L2.
+        self.weight_decay = weight_decay
         self.m, self.v = {}, {}
         self.t = 0
 
@@ -149,10 +163,12 @@ class Adam:
             m += (1 - self.b1) * (g - m)            # in-place EMA
             v += (1 - self.b2) * (g * g - v)
             p -= lr_t * m / (np.sqrt(v) + self.eps)
+            if self.weight_decay and pname == "W":
+                p -= self.lr * self.weight_decay * p
 
     def end_epoch(self):
         self.lr *= self.lr_decay
 
     def describe(self):
         return {"type": "Adam", "lr": self.lr, "b1": self.b1, "b2": self.b2,
-                "lr_decay": self.lr_decay}
+                "lr_decay": self.lr_decay, "weight_decay": self.weight_decay}

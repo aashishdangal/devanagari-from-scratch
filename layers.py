@@ -134,6 +134,50 @@ class ReLU(Layer):
         return dout * self.cache["mask"]
 
 
+class Dropout(Layer):
+    """Inverted dropout.
+
+    train: m ~ Bernoulli(1-p),  a = x * m / (1-p)
+    eval : a = x                (nothing happens at all)
+
+    Why divide by (1-p) during TRAINING rather than scaling at test time:
+    E[m] = 1-p, so dividing makes E[a] = x. The expected activation is
+    unchanged, which means inference is a plain forward pass with nothing to
+    remember. (The original 2012 formulation scaled at test time instead;
+    inverted dropout is strictly more convenient and is what everyone uses.)
+
+    Backward reuses the same mask, because the forward pass was a plain
+    elementwise multiply by m/(1-p) and the derivative of that is m/(1-p).
+
+    NOTE FOR GRADIENT CHECKING: this layer is random, so L(theta+eps) and
+    L(theta-eps) would use different masks and the difference quotient would
+    be differencing noise rather than measuring a slope. Set .fixed = True to
+    freeze the current mask; gradcheck does this automatically.
+    """
+
+    def __init__(self, p=0.5, rng=None, name=None):
+        super().__init__()
+        self.p = p
+        self.train = True
+        self.fixed = False
+        self.rng = rng or np.random.default_rng(0)
+        self.name = name or f"Dropout(p={p})"
+
+    def forward(self, x):
+        if not self.train or self.p <= 0:
+            self.cache["mask"] = None
+            return x
+        if not (self.fixed and self.cache.get("mask") is not None):
+            keep = 1.0 - self.p
+            self.cache["mask"] = (
+                (self.rng.random(x.shape) < keep) / keep).astype(x.dtype)
+        return x * self.cache["mask"]
+
+    def backward(self, dout):
+        mask = self.cache.get("mask")
+        return dout if mask is None else dout * mask
+
+
 class SoftmaxCrossEntropy:
     """Softmax + cross-entropy fused into one object.
 
@@ -205,6 +249,8 @@ class SoftmaxCrossEntropy:
 class SoftmaxRegression:
     """Stage 2 model: a single Linear layer read out by softmax cross-entropy."""
 
+    l2 = 0.0        # L2 coefficient; 0 disables the penalty entirely
+
     def __init__(self, d_in=1024, n_classes=46, weight_scale=0.0, seed=0):
         rng = np.random.default_rng(seed)
         # weight_scale=0 -> exact zero init. For a convex single-layer softmax
@@ -221,13 +267,35 @@ class SoftmaxRegression:
     def loss(self, x, Y):
         z = self.forward(x)
         loss, probs = self.criterion.forward(z, Y)
+        if self.l2:
+            # L_total = L_data + (lambda/2) * sum ||W||^2
+            # The 1/2 is there purely so the 2 cancels when differentiating.
+            # Biases are excluded: a bias shifts the decision boundary rather
+            # than scaling an input, so shrinking it only biases the model
+            # toward the origin for no benefit.
+            loss = loss + 0.5 * self.l2 * sum(
+                float((p * p).sum()) for _, n, p in self.param_items() if n == "W")
         return loss, probs
 
     def backward(self):
         dout = self.criterion.backward()
         for layer in reversed(self.layers):
             dout = layer.backward(dout)
+        if self.l2:
+            # d/dW [ (lambda/2)||W||^2 ] = lambda * W.
+            # Substituted into SGD this gives W <- (1 - lr*lambda) W - lr*g,
+            # i.e. every step shrinks W multiplicatively -- "weight decay".
+            for layer, n, p in self.param_items():
+                if n == "W":
+                    layer.grads[n] = layer.grads[n] + self.l2 * p
         return dout
+
+    def set_mode(self, train):
+        """Switch Dropout layers between training and evaluation."""
+        for layer in self.layers:
+            if isinstance(layer, Dropout):
+                layer.train = train
+        return self
 
     def predict(self, x):
         return self.forward(x).argmax(axis=1)
@@ -248,26 +316,34 @@ class MLP:
     making every layer obey one forward/backward contract.
     """
 
-    def __init__(self, d_in=1024, hidden=256, n_classes=46, seed=0):
+    def __init__(self, d_in=1024, hidden=256, n_classes=46, seed=0, dropout=0.0):
         rng = np.random.default_rng(seed)
         self.layers = [
             # He init: this one feeds a ReLU.
             Linear(d_in, hidden, rng=rng, init="he", name=f"Linear({d_in}->{hidden})"),
             ReLU(),
-            # The output layer feeds softmax, not ReLU, so the ReLU factor of 2
-            # does not apply. Xavier-ish (1/sqrt(n_in)) keeps the initial
-            # logits small, which keeps the initial loss near ln(46) instead
-            # of starting out wildly overconfident.
-            Linear(hidden, n_classes, weight_scale=np.sqrt(1.0 / hidden), rng=rng,
-                   name=f"Linear({hidden}->{n_classes})"),
         ]
+        if dropout > 0:
+            # After the ReLU, not before: dropping pre-activations would also
+            # drop units ReLU was going to zero anyway, so the effective rate
+            # would silently depend on how many units happen to be active.
+            self.layers.append(Dropout(dropout, rng=rng))
+        # The output layer feeds softmax, not ReLU, so the ReLU factor of 2
+        # does not apply. Xavier-ish (1/sqrt(n_in)) keeps the initial logits
+        # small, which keeps the initial loss near ln(46) instead of starting
+        # out wildly overconfident.
+        self.layers.append(
+            Linear(hidden, n_classes, weight_scale=np.sqrt(1.0 / hidden), rng=rng,
+                   name=f"Linear({hidden}->{n_classes})"))
         self.criterion = SoftmaxCrossEntropy()
 
+    l2 = 0.0
     forward = SoftmaxRegression.forward
     loss = SoftmaxRegression.loss
     backward = SoftmaxRegression.backward
     predict = SoftmaxRegression.predict
     param_items = SoftmaxRegression.param_items
+    set_mode = SoftmaxRegression.set_mode
 
 
 # =====================================================================
@@ -482,7 +558,7 @@ class CNN:
     was wrong.
     """
 
-    def __init__(self, n_classes=46, channels=(16, 32, 64), seed=0):
+    def __init__(self, n_classes=46, channels=(16, 32, 64), seed=0, dropout=0.0):
         rng = np.random.default_rng(seed)
         c_prev, size = 1, 32
         self.layers = []
@@ -490,16 +566,20 @@ class CNN:
             self.layers += [Conv2D(c_prev, c, k=3, stride=1, pad=1, rng=rng),
                             ReLU(), MaxPool2D(2)]
             c_prev, size = c, size // 2
+        self.layers += [Flatten()]
+        if dropout > 0:
+            self.layers.append(Dropout(dropout, rng=rng))
         self.layers += [
-            Flatten(),
             Linear(c_prev * size * size, n_classes,
                    weight_scale=np.sqrt(1.0 / (c_prev * size * size)), rng=rng,
                    name=f"Linear({c_prev*size*size}->{n_classes})"),
         ]
         self.criterion = SoftmaxCrossEntropy()
 
+    l2 = 0.0
     forward = SoftmaxRegression.forward
     loss = SoftmaxRegression.loss
     backward = SoftmaxRegression.backward
     predict = SoftmaxRegression.predict
     param_items = SoftmaxRegression.param_items
+    set_mode = SoftmaxRegression.set_mode

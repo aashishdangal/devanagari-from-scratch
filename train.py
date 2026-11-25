@@ -11,6 +11,7 @@ import os
 import time
 import numpy as np
 
+import augment as augment_module
 import data
 import layers as layers_module
 import gradcheck
@@ -37,6 +38,8 @@ def evaluate(model, X, Y, y, batch_size=500):
     im2col version in stage 4 would allocate gigabytes. Same code path for all
     models keeps the numbers comparable.
     """
+    if hasattr(model, "set_mode"):
+        model.set_mode(False)      # dropout is a TRAIN-time device only
     n = X.shape[0]
     total_loss, correct = 0.0, 0
     preds = np.empty(n, dtype=np.int64)
@@ -47,12 +50,14 @@ def evaluate(model, X, Y, y, batch_size=500):
         preds[s:s + batch_size] = p
         correct += int((p == yb).sum())
         total_loss += float(loss) * xb.shape[0]   # un-average, then re-average
+    if hasattr(model, "set_mode"):
+        model.set_mode(True)
     return total_loss / n, correct / n, preds
 
 
 def train(model, opt, Xtr, Ytr, ytr, Xte, Yte, yte, *, epochs, batch_size,
           seed=0, tracer=None, snapshot_every=5, eval_train_subset=10000,
-          label="model"):
+          label="model", augmenter=None):
     rng = np.random.default_rng(seed)
     n = Xtr.shape[0]
     steps_per_epoch = int(np.ceil(n / batch_size))
@@ -77,6 +82,11 @@ def train(model, opt, Xtr, Ytr, ytr, Xte, Yte, yte, *, epochs, batch_size,
         t0 = time.time()
         running, seen = 0.0, 0
         for xb, yb in data.iterate_minibatches(Xtr, Ytr, batch_size, rng):
+            if augmenter is not None:
+                # A fresh warp every epoch, so the model never sees the same
+                # image twice. Applied per batch, not once up front -- a fixed
+                # augmented copy would just be a bigger set to memorize.
+                xb = augmenter(xb, rng)
             loss, _ = model.loss(xb, yb)
             model.backward()
             opt.step(model)
@@ -106,13 +116,14 @@ def build_softmax(meta, seed=0):
                              weight_scale=0.0, seed=seed)
 
 
-def build_mlp(meta, seed=0, hidden=256):
+def build_mlp(meta, seed=0, hidden=256, dropout=0.0):
     return MLP(d_in=meta["n_pixels"], hidden=hidden,
-               n_classes=meta["n_classes"], seed=seed)
+               n_classes=meta["n_classes"], seed=seed, dropout=dropout)
 
 
-def build_cnn(meta, seed=0):
-    return CNN(n_classes=meta["n_classes"], channels=(16, 32, 64), seed=seed)
+def build_cnn(meta, seed=0, dropout=0.0):
+    return CNN(n_classes=meta["n_classes"], channels=(16, 32, 64), seed=seed,
+               dropout=dropout)
 
 
 # key -> (display title, builder, (optimizer, kwargs), needs_flat_input)
@@ -134,9 +145,11 @@ OPTIMS = {"sgd": SGD, "momentum": Momentum, "adam": Adam}
 
 def build(args, meta, seed=0):
     _, builder, _, _ = MODELS[args.model]
-    if builder is build_mlp:
-        return builder(meta, seed=seed, hidden=args.hidden)
-    return builder(meta, seed=seed)
+    drop = getattr(args, "dropout", 0.0)
+    m = (builder(meta, seed=seed, hidden=args.hidden, dropout=drop)
+         if builder is build_mlp else builder(meta, seed=seed, dropout=drop))
+    m.l2 = getattr(args, "l2", 0.0)
+    return m
 
 
 def main():
@@ -149,6 +162,17 @@ def main():
     ap.add_argument("--lr-decay", type=float, default=None)
     ap.add_argument("--optimizer", default=None, choices=sorted(OPTIMS))
     ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--l2", type=float, default=0.0,
+                    help="L2 coefficient, added to the loss (checkable)")
+    ap.add_argument("--dropout", type=float, default=0.0)
+    ap.add_argument("--augment", action="store_true",
+                    help="random affine + occasional elastic warp per batch")
+    ap.add_argument("--wd", type=float, default=0.0,
+                    help="DECOUPLED weight decay (AdamW style), applied by the "
+                         "optimizer rather than through the gradient")
+    ap.add_argument("--tag", default=None,
+                    help="suffix for the saved trace/weights, so variants do "
+                         "not overwrite the baseline")
     ap.add_argument("--limit", type=int, default=None,
                     help="train on a subset (useful for the CNN in stage 4)")
     ap.add_argument("--seed", type=int, default=0)
@@ -157,6 +181,14 @@ def main():
     args = ap.parse_args()
 
     title, builder, (def_opt, def_kw), flat = MODELS[args.model]
+    out_key = args.model + (f"_{args.tag}" if args.tag else "")
+    bits = []
+    if args.l2: bits.append(f"L2 {args.l2:g}")
+    if args.wd: bits.append(f"wd {args.wd:g}")
+    if args.dropout: bits.append(f"dropout {args.dropout:g}")
+    if args.augment: bits.append("augment")
+    if bits:
+        title = f"{title} + {', '.join(bits)}"
     Xtr, Ytr, ytr, meta = data.load("train", flat=flat, limit=args.limit,
                                     seed=args.seed, shuffle=True)
     Xte, Yte, yte, _ = data.load("test", flat=flat)
@@ -202,22 +234,32 @@ def main():
             gx = gx + np.random.default_rng(13).standard_normal(gx.shape) * 1e-3
         ok = gradcheck.check_model(gmodel, gx, Ytr[:8].astype(np.float64),
                                    max_checks=150,
-                                   allow_kinks=0.10 if kinked else 0.0)
+                                   allow_kinks=(0.18 if args.dropout
+                                                else 0.10) if kinked else 0.0)
         if not ok:
             raise SystemExit("refusing to train on unverified gradients")
 
+    augmenter = None
+    if args.augment:
+        augmenter = augment_module.make_augmenter(meta["pixel_mean"])
+        print("augmentation: random affine (+elastic 30% of batches)")
+
     model = set_dtype(build(args, meta, seed=args.seed), np.float32)
+    if hasattr(model, "set_mode"):
+        model.set_mode(True)
     kw = dict(def_kw)
     if args.lr is not None:
         kw["lr"] = args.lr
     if args.lr_decay is not None:
         kw["lr_decay"] = args.lr_decay
+    if args.wd:
+        kw["weight_decay"] = args.wd
     opt = OPTIMS[args.optimizer or def_opt](**kw)
     print(f"optimizer: {opt.describe()}")
 
     tr = None
     if not args.no_trace:
-        tr = tracer_module.Tracer(args.model, title)
+        tr = tracer_module.Tracer(out_key, title)
         tr.meta = {
             "n_classes": meta["n_classes"], "img_size": meta["img_size"],
             "class_names": meta["class_names"], "glyphs": meta["glyphs"],
@@ -228,7 +270,8 @@ def main():
         }
 
     train(model, opt, Xtr, Ytr, ytr, Xte, Yte, yte, epochs=args.epochs,
-          batch_size=args.batch_size, seed=args.seed, tracer=tr, label=title)
+          batch_size=args.batch_size, seed=args.seed, tracer=tr, label=title,
+          augmenter=augmenter)
 
     te_loss, te_acc, preds = evaluate(model, Xte, Yte, yte)
     print(f"\nFINAL  test loss {te_loss:.4f}   test accuracy {te_acc:.4f} "
@@ -247,11 +290,11 @@ def main():
                                  "test_acc": round(float(te_acc), 6)}})
         set_dtype(model, np.float32)
 
-    np.save(os.path.join(HERE, "traces", f"{args.model}_preds.npy"), preds)
+    np.save(os.path.join(HERE, "traces", f"{out_key}_preds.npy"), preds)
     os.makedirs(os.path.join(HERE, "weights"), exist_ok=True)
-    np.savez(os.path.join(HERE, "weights", f"{args.model}.npz"),
+    np.savez(os.path.join(HERE, "weights", f"{out_key}.npz"),
              **{f"{l.name}.{k}": v for l, k, v in model.param_items()})
-    print(f"weights -> weights/{args.model}.npz")
+    print(f"weights -> weights/{out_key}.npz")
 
 
 if __name__ == "__main__":

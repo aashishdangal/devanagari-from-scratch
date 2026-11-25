@@ -19,6 +19,7 @@ PIL and matplotlib are used for loading images and drawing plots.
 | 4 | CNN 3×[conv-ReLU-pool] + FC, Adam | **70,446** | **98.33%** | 15 epochs, lr 1.5e-3 (decay 0.85). ~45 s/epoch |
 | 5 | evaluation | — | — | hand-built confusion matrix, per-class recall/precision, most-confused pairs |
 | 6 | browser letter tester | — | — | draw a character, forward pass re-written in JS, verified against NumPy |
+| 7 | regularization + augmentation | — | see ablation below | L2, inverted dropout and affine/elastic warps, all hand-written and gradient-checked |
 
 Chance is 1/46 = **2.17%**.
 
@@ -150,6 +151,68 @@ So you step through your own handwriting against the real `layers.py`.
 
 Backward is deliberately omitted there: a drawing has no true label, so there
 is no loss to differentiate.
+
+## Stage 7: regularization and augmentation
+
+The CNN reached **100.00% training accuracy**, so it had memorized the training
+set outright. Three standard remedies, each implemented by hand and
+gradient-checked before being trained with:
+
+- **L2 in the loss** — `L + (λ/2)Σ‖W‖²`, gradient `λW`. Substituted into SGD
+  this is `W ← (1−ηλ)W − ηg`, i.e. multiplicative shrinkage, hence "decay".
+  Biases are excluded: a bias shifts the boundary rather than scaling an input.
+- **Inverted dropout** — `a = x·m/(1−p)` at train, nothing at test. Dividing at
+  *train* time makes `E[a] = x`, so inference stays a plain forward pass.
+- **Augmentation** — random affine (rotation ±10°, scale ±12%, shift ±2px,
+  shear) plus elastic warps on 30% of batches, applied fresh every epoch.
+
+### Ablation (MLP + momentum, 30 epochs each)
+
+| variant | train acc | test acc | Δ test |
+|---------|-----------|----------|--------|
+| baseline | 100.00% | 94.33% | — |
+| + L2 1e-4 | 100.00% | 94.56% | +0.23 |
+| + dropout 0.3 | 99.21% | 94.61% | +0.28 |
+| **+ augmentation** | 97.22% | **96.12%** | **+1.79** |
+| all three | 95.32% | 94.67% | +0.34 |
+
+**Augmentation wins by roughly 6×, and stacking all three is worse than
+augmentation alone.** Look at the train column to see why: the all-three model
+only reaches 95.32% train — it has started *underfitting*. L2 and dropout fight
+overfitting by reducing effective capacity, but the shortage here was never
+capacity, it was data variety. Augmentation adds variety (train falls, test
+rises); piling capacity-reduction on top just removes the ability to use it.
+
+The re-run baseline came out at 94.33% against 94.36% at 25 epochs, which
+calibrates the noise floor: **differences below about 0.2 points here are not
+real**. By that bar only augmentation is unambiguous.
+
+```bash
+.venv/bin/python train.py --model cnn --augment --epochs 20 --tag aug
+.venv/bin/python train.py --model mlp_momentum --l2 1e-4 --dropout 0.3 --augment
+```
+Flags: `--l2` (L2 through the loss), `--wd` (decoupled, AdamW-style),
+`--dropout`, `--augment`, `--tag` (so variants do not overwrite the baseline).
+
+`--l2` and `--wd` are deliberately separate. Under Adam they are *not* the same
+thing: L2 in the gradient gets divided by `sqrt(v̂)` along with everything else,
+so parameters with large gradients receive **less** decay — the opposite of the
+intent. Decoupled decay applies the shrinkage straight to the parameter.
+
+### Two things worth copying from this stage
+
+**Dropout breaks gradient checking** unless the mask is frozen: `L(θ+ε)` and
+`L(θ−ε)` would otherwise use different random masks, and you would be
+differencing noise rather than measuring a slope. `gradcheck.py` now runs one
+forward pass to draw a mask and then pins it.
+
+**Look at augmented images before training on them.** The first elastic default
+(α=6, the figure usually quoted for MNIST) shredded the characters into shapes
+no writer would produce — see `figures/augment_sweep.png`. The summary
+statistic actively misled: `mean|augmented − original|` was 0.16 for a
+perfectly good affine warp, because strokes are 3–4 px wide on a mostly empty
+canvas so *any* displacement changes most of the ink pixels. The images told
+the truth; the number did not. α is now 1.5, chosen by looking.
 
 ## Setup
 
@@ -284,6 +347,7 @@ pooling layers removed — that one must pass on the maximum, and it does
 | `export_weights.py` | models → `viz/models/*.json` + float32 `.bin` |
 | `export_check.py` | reference images + NumPy logits for the agreement check |
 | `viz/` | the static site: visualizer, drawing tester, agreement check |
+| `augment.py` | affine + elastic warps, inverse-mapped with bilinear sampling |
 | `viz/predict.js` | the forward pass re-written in plain JavaScript |
 
 Every layer obeys one contract — `forward(x)` caches what `backward(dout)`

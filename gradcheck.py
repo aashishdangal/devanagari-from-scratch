@@ -167,6 +167,18 @@ def check_model(model, x, Y, max_checks=200, eps=EPS, verbose=True, tol=1e-7,
     for layer, pname, p in model.param_items():
         layer.params[pname] = p.astype(np.float64)
 
+    # Dropout is random, so L(theta+eps) and L(theta-eps) would otherwise use
+    # DIFFERENT masks and we would be differencing noise instead of measuring
+    # a slope. Run one forward pass to draw a mask, then freeze it for the
+    # whole check. The gradient being verified is the one for that mask, which
+    # is exactly the gradient backprop computes on any given step.
+    frozen = [l for l in getattr(model, "layers", [])
+              if type(l).__name__ == "Dropout" and l.train and l.p > 0]
+    if frozen:
+        model.loss(x, Y)
+        for l in frozen:
+            l.fixed = True
+
     # Analytic pass first.
     loss, _ = model.loss(x, Y)
     dx_analytic = model.backward()
