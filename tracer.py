@@ -36,9 +36,11 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRACES = os.path.join(HERE, "traces")
 
-# How many raw values to embed per array preview. Enough to render a 32x32
-# heatmap in full; bigger arrays get summarized and downsampled instead.
-MAX_PREVIEW = 1024
+# How many raw values to embed per array preview. Sized to hold a full conv
+# feature map (16 channels x 32 x 32 = 16,384) so every channel can be drawn,
+# not just the first few. Only ONE sample is ever traced, so this costs a few
+# MB of JSON once rather than scaling with the dataset.
+MAX_PREVIEW = 16_384
 ROUND = 5
 
 
