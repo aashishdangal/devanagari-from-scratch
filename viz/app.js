@@ -508,6 +508,21 @@ async function init() {
     `<option value="${t.key}">${t.title}${t.test_acc != null
       ? ` — ${(t.test_acc * 100).toFixed(1)}%` : ''}</option>`).join('');
   sel.onchange = () => loadTrace(sel.value).catch(e => $('#status').textContent = e.message);
+  // Arriving from the Test page via "Trace this".
+  const params = new URLSearchParams(location.search);
+  if (params.get('drawn') === '1' && sessionStorage.getItem('drawnSample')) {
+    const key = params.get('model') || index.traces[0]?.key;
+    const opt = document.createElement('option');
+    opt.value = '__drawn__';
+    opt.textContent = `\u270e your drawing (${key})`;
+    sel.insertBefore(opt, sel.firstChild);
+    sel.value = '__drawn__';
+    sel.onchange = () => (sel.value === '__drawn__'
+      ? loadDrawn(key) : loadTrace(sel.value))
+      .catch(e => $('#status').textContent = e.message);
+    try { await loadDrawn(key); return; }
+    catch (e) { $('#status').textContent = e.message; }
+  }
   if (index.traces.length) await loadTrace(index.traces[0].key);
 }
 
@@ -695,3 +710,129 @@ function renderConfusion() {
 
 $('#confScale').onchange = renderConfusion;
 $('#hideDiag').onchange = renderConfusion;
+
+/* ================= "Trace this": a drawing from the Test page =================
+
+   The recorded traces come from Python. A drawing has no Python run behind it,
+   so we build its trace in the browser: run predict.js forward, then splice the
+   resulting activations into the RECORDED trace for the same model, keeping its
+   source files, line ranges and executed-line sequences.
+
+   That reuse is legitimate rather than a shortcut: predict.js executes the same
+   architecture with the same weights, and check.html verifies the two agree to
+   ~1e-6 on real test images. The code being highlighted really is the code that
+   computed these numbers -- just its NumPy twin.
+
+   Backward is NOT included. A drawing has no true label, so there is no loss to
+   differentiate; the forward activations are what "step through my own
+   handwriting" actually means.                                               */
+
+function jsTensor(name, arr, shape) {
+  const vals = Array.from(arr, v => Math.round(v * 1e5) / 1e5);
+  let min = Infinity, max = -Infinity, sum = 0;
+  for (const v of arr) { if (v < min) min = v; if (v > max) max = v; sum += v; }
+  const mean = arr.length ? sum / arr.length : 0;
+  let sq = 0;
+  for (const v of arr) sq += (v - mean) * (v - mean);
+  const r5 = (x) => Math.round(x * 1e5) / 1e5;
+  return {
+    name, shape, size: arr.length, dtype: 'float32',
+    stats: { min: r5(min), max: r5(max), mean: r5(mean),
+             std: r5(Math.sqrt(arr.length ? sq / arr.length : 0)),
+             absmax: r5(Math.max(Math.abs(min), Math.abs(max))) },
+    values: vals, truncated: false,
+  };
+}
+
+async function buildDrawnTrace(modelKey) {
+  const raw = sessionStorage.getItem('drawnSample');
+  if (!raw) throw new Error('no drawing handed over — draw one on the Test page');
+  const drawn = JSON.parse(raw);
+
+  // Template: the recorded trace supplies source code and line numbers.
+  const tmpl = await fetch(`../traces/${modelKey}.json`, { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error(`no recorded trace for ${modelKey}`); return r.json(); });
+
+  const model = await Net.load(modelKey);
+  model.key = modelKey;
+  const norm = Float32Array.from(drawn.norm);
+  const { acts, probs } = Net.forward(model, norm, true);
+
+  const fwd = tmpl.steps.filter(s => s.phase === 'forward');
+  if (fwd.length !== acts.length)
+    throw new Error(`trace template has ${fwd.length} forward steps but the JS ` +
+                    `forward produced ${acts.length} activations`);
+
+  const S = tmpl.meta.img_size || 32;
+  const steps = fwd.map((st, i) => {
+    const a = acts[i];
+    const shape = (a.H > 1 || a.C > 1 && a.W > 1) ? [1, a.C, a.H, a.W] : [1, a.data.length];
+    const out = jsTensor(i === 0 ? 'x' : (st.outputs?.[0]?.name || 'out'), a.data, shape);
+    const step = Object.assign({}, st, {
+      i,
+      inputs: i === 0 ? [] : [Object.assign({}, steps_prev_out(i))],
+      outputs: [out],
+      grads: [],
+      note: i === 0
+        ? 'your drawing, preprocessed exactly as the training data was'
+        : (a.type === 'Softmax'
+            ? `predicted class ${drawn.pred} (${tmpl.meta.glyphs[drawn.pred]})`
+            : st.note),
+    });
+    return step;
+    function steps_prev_out() {
+      const prev = acts[i - 1];
+      const ps = (prev.H > 1 || prev.C > 1 && prev.W > 1)
+        ? [1, prev.C, prev.H, prev.W] : [1, prev.data.length];
+      return jsTensor('x', prev.data, ps);
+    }
+  });
+
+  // Keep the parameter tensors from the recorded trace: same weights, and
+  // re-sending them from JS would only add megabytes.
+  steps.forEach((st, i) => { st.params = fwd[i].params || []; });
+
+  const probsStep = steps[steps.length - 1];
+  probsStep.outputs = [jsTensor('probs', probs, [1, probs.length])];
+
+  return {
+    model_key: `${modelKey}__drawn`,
+    title: `✎ your drawing — ${tmpl.title}`,
+    created: new Date(drawn.created).toLocaleString(),
+    meta: tmpl.meta,
+    sample: {
+      pixels: drawn.gray,
+      normalized: drawn.norm,
+      label: drawn.pred,
+      class_name: tmpl.meta.class_names[drawn.pred] + ' (predicted)',
+      glyph: tmpl.meta.glyphs[drawn.pred],
+    },
+    network: tmpl.network,
+    steps,
+    history: { epoch: [], train_loss: [], train_acc: [], test_acc: [], lr: [], seconds: [] },
+    snapshots: tmpl.snapshots,
+    notes: ['forward pass computed in the browser by predict.js'],
+    source_files: tmpl.source_files,
+    final: tmpl.final,
+    drawn: true,
+  };
+}
+
+async function loadDrawn(modelKey) {
+  $('#status').textContent = 'running your drawing through the network…';
+  TRACE = await buildDrawnTrace(modelKey);
+  STEP = 0; LINE = 0;
+  $('#stepRange').max = Math.max(0, TRACE.steps.length - 1);
+  $('#accBadge').textContent = 'your drawing';
+  const snapSel = $('#snapSelect');
+  snapSel.innerHTML = TRACE.snapshots
+    .map((s, i) => `<option value="${i}">epoch ${s.epoch}</option>`).join('');
+  snapSel.value = Math.max(0, TRACE.snapshots.length - 1);
+  $('#paramSelect').innerHTML = (TRACE.snapshots[0]?.params || [])
+    .map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
+  CONF_SEL = null;
+  renderSample(); renderStep(); renderWeightsView(); renderCurves();
+  $('#status').textContent =
+    `your drawing · ${TRACE.steps.length} forward steps computed in the browser · ` +
+    `backward is omitted (a drawing has no true label, so there is no loss)`;
+}

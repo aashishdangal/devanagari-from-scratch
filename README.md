@@ -18,6 +18,7 @@ PIL and matplotlib are used for loading images and drawing plots.
 | 3b | same MLP + Adam | 273,198 | **94.02%** | lr 1e-3 (decay 0.92), the paper's untuned default |
 | 4 | CNN 3×[conv-ReLU-pool] + FC, Adam | **70,446** | **98.33%** | 15 epochs, lr 1.5e-3 (decay 0.85). ~45 s/epoch |
 | 5 | evaluation | — | — | hand-built confusion matrix, per-class recall/precision, most-confused pairs |
+| 6 | browser letter tester | — | — | draw a character, forward pass re-written in JS, verified against NumPy |
 
 Chance is 1/46 = **2.17%**.
 
@@ -83,6 +84,72 @@ divides by a **row** ("of the true ढ's, how many did we find?"), precision by 
 **column** ("of everything we called ढ, how much really was ढ?"). They answer
 different questions. Because this test set is exactly balanced, overall
 accuracy happens to equal mean recall — which is not true in general.
+
+## Stage 6: draw a character in the browser
+
+Open **http://localhost:8000/viz/test.html** (or the "draw a character" link in
+the visualizer). Draw with the mouse or a finger, pick a model, get the top 5.
+
+```bash
+.venv/bin/python export_weights.py   # -> viz/models/*.json + *.bin
+.venv/bin/python export_check.py     # -> viz/models/check.json
+```
+
+Weights are exported as a JSON manifest plus a little-endian **float32 binary**.
+Numbers in JSON either lose precision when rounded or cost ~17 characters each
+when not; a `Float32Array` view over an `ArrayBuffer` is exact and 4 bytes per
+weight. The CNN is 275 KB.
+
+`viz/predict.js` re-implements the forward pass in plain JavaScript. It uses
+**direct convolution, not im2col** — im2col existed to hand one big matmul to
+BLAS because a Python loop over positions would be unusable, and the browser
+has no BLAS to reach and runs exactly one 32×32 image. Same arithmetic, same
+result; im2col was always a performance device, never maths.
+
+### Preprocessing: the part that silently decides everything
+
+Measured over 4,000 training images (`ink = pixel > 40`):
+
+```
+bbox rows 2..29 (median)    bbox cols 2..29 (median)
+glyph size 28 x 28 (median, 10th pct 26-28, 90th pct 28)
+0.0% of images touch the outer 2px border
+median ink coverage 27%
+```
+
+So every glyph is **stretched to fill the central 28×28** with a uniform 2 px
+margin, and **aspect ratio is not preserved**. The canvas pipeline reproduces
+that exactly — invert (canvas is black-on-white, the dataset is white-on-black),
+crop to the ink bounding box, stretch to 28×28, pad 2 px, then `x/255 − 0.240005`.
+The Test page shows all three stages, because this fails *silently*: a model
+always returns some prediction.
+
+### Does the JS agree with NumPy?
+
+**http://localhost:8000/viz/check.html** re-runs `predict.js` on 24 real test
+images and compares against the logits NumPy produced from the same weights:
+
+| model | predicted class agrees | max \|p_js − p_numpy\| |
+|-------|------------------------|-----------------------|
+| softmax | 24/24 | 1.07e-6 |
+| MLP (SGD) | 24/24 | 7.15e-7 |
+| MLP (momentum) | 24/24 | 1.31e-6 |
+| MLP (Adam) | 24/24 | 4.50e-7 |
+| CNN | 24/24 | 1.26e-6 |
+
+Not bit-identical, and it should not be: NumPy accumulates in float32 while JS
+arithmetic is double internally. The bar is that every predicted class matches
+and the drift is orders of magnitude below anything that could flip an argmax.
+
+### Trace this
+
+The **Trace this** button sends your drawing to the visualizer, which runs the
+JS forward pass and splices the activations into the *recorded* trace for the
+same model — keeping its source files, line ranges and executed-line sequences.
+So you step through your own handwriting against the real `layers.py`.
+
+Backward is deliberately omitted there: a drawing has no true label, so there
+is no loss to differentiate.
 
 ## Setup
 
@@ -214,7 +281,10 @@ pooling layers removed — that one must pass on the maximum, and it does
 | `tracer.py` | records one sample's forward/backward pass to `traces/*.json` |
 | `evaluate.py` | confusion matrix, per-class recall/precision, confused pairs |
 | `retrace.py` | regenerate a trace from saved weights without retraining |
-| `viz/` | the static visualizer site |
+| `export_weights.py` | models → `viz/models/*.json` + float32 `.bin` |
+| `export_check.py` | reference images + NumPy logits for the agreement check |
+| `viz/` | the static site: visualizer, drawing tester, agreement check |
+| `viz/predict.js` | the forward pass re-written in plain JavaScript |
 
 Every layer obeys one contract — `forward(x)` caches what `backward(dout)`
 needs, `backward` returns `dL/dx` and fills `grads[name]` — which is why

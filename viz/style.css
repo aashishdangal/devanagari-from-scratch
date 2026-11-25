@@ -137,3 +137,17 @@ footer{padding:10px 18px;border-top:1px solid var(--line);font-size:12px}
   white-space:nowrap;font-size:11px}
 .pairrow .pc{font-family:var(--mono);color:var(--warm);min-width:30px;text-align:right}
 label input[type=checkbox]{accent-color:var(--accent)}
+
+/* ---- draw / test page ---- */
+.draw-wrap{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:14px}
+@media(max-width:900px){.draw-wrap{grid-template-columns:1fr}}
+.canvas-hold{padding:12px;display:flex;justify-content:center}
+#pad{background:#fff;border-radius:10px;border:1px solid var(--line);
+  cursor:crosshair;touch-action:none;width:320px;height:320px;max-width:100%}
+.steps-row{display:flex;gap:14px;padding:12px;align-items:flex-start;flex-wrap:wrap}
+.pstep{text-align:center}
+.pstep canvas{width:120px;height:120px;image-rendering:pixelated;background:#000;
+  border:1px solid var(--line);border-radius:7px}
+.pstep .cap{font-size:11px;color:var(--fg);margin-top:6px;line-height:1.35}
+a.badge{text-decoration:none;color:var(--fg)}
+a.badge:hover{border-color:var(--accent)}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draw a character — Devanagari net</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Devanagari <span class="dim">·</span> draw a character</h1>
+  <div class="hdr-right">
+    <label>model <select id="modelSelect"></select></label>
+    <a class="badge" href="index.html">← visualizer</a>
+  </div>
+</header>
+
+<section class="view active">
+<div class="draw-wrap">
+
+  <div class="pane">
+    <div class="pane-hd">
+      <span>draw here</span>
+      <span class="dim mono">mouse or touch</span>
+    </div>
+    <div class="canvas-hold">
+      <canvas id="pad" width="320" height="320"></canvas>
+    </div>
+    <div class="controls" style="padding:0 12px 12px">
+      <button id="btnClear">Clear</button>
+      <button id="btnPredict" class="primary">Predict</button>
+      <button id="btnTrace">Trace this →</button>
+      <label style="margin-left:auto">brush
+        <input type="range" id="brush" min="8" max="48" value="26" style="width:96px">
+        <span id="brushVal" class="mono dim">26</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="pane">
+    <div class="pane-hd"><span>what the model actually receives</span>
+      <span id="procInfo" class="dim mono">—</span></div>
+    <div class="steps-row">
+      <div class="pstep">
+        <canvas id="sInvert" width="320" height="320"></canvas>
+        <div class="cap">1. invert<br><span class="dim">ink → white</span></div>
+      </div>
+      <div class="pstep">
+        <canvas id="sCrop" width="320" height="320"></canvas>
+        <div class="cap">2. crop to bbox<br><span class="dim">drop the margin</span></div>
+      </div>
+      <div class="pstep">
+        <canvas id="sFinal" width="32" height="32"></canvas>
+        <div class="cap">3. 28×28 + 2px pad<br><span class="dim">→ 32×32, normalized</span></div>
+      </div>
+    </div>
+    <div class="pane-hd"><span>top 5</span><span id="predInfo" class="dim mono"></span></div>
+    <div id="top5" class="probs" style="padding:12px"></div>
+  </div>
+
+</div>
+
+<p class="hint" style="margin:16px 18px">
+  Training glyphs are <strong>stretched to fill the central 28×28</strong> with a uniform
+  2&nbsp;px margin — aspect ratio is not preserved, and 0% of training images touch the
+  border. The pipeline above reproduces that exactly, so a tall thin ड and a wide ड
+  both arrive at the model looking the way it was trained to see them.
+  Draw with thick strokes: training glyphs average <strong>27% ink coverage</strong>.
+</p>
+</section>
+
+<footer><span id="status" class="dim"></span></footer>
+
+<script src="predict.js"></script>
+<script src="test.js"></script>
+</body>
+</html>

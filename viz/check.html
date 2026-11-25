@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JS vs NumPy — agreement check</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>JS forward pass <span class="dim">vs</span> NumPy</h1>
+  <div class="hdr-right">
+    <a class="badge" href="test.html">draw →</a>
+    <a class="badge" href="index.html">visualizer →</a>
+  </div>
+</header>
+<section class="view active">
+  <p class="hint" style="max-width:820px;margin-bottom:14px">
+    The browser re-runs <code>predict.js</code> on real test images and compares against
+    the logits NumPy produced for the same weights. Two implementations of the same
+    maths never agree bit-for-bit — NumPy accumulates in float32, JS arithmetic is
+    double internally — so the bar is: <strong>every predicted class matches</strong>, and the
+    probability difference is orders of magnitude below anything that could flip an argmax.
+  </p>
+  <div id="results"></div>
+  <div class="pane" style="margin-top:14px">
+    <div class="pane-hd"><span>the test images used</span></div>
+    <div id="imgs" class="wgrid" style="padding:12px"></div>
+  </div>
+</section>
+<footer><span id="status" class="dim"></span></footer>
+<script src="predict.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+
+function drawImg(canvas, pix) {
+  const n = 32;
+  canvas.width = n; canvas.height = n;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(n, n);
+  for (let i = 0; i < n * n; i++) {
+    img.data[i*4] = img.data[i*4+1] = img.data[i*4+2] = pix[i];
+    img.data[i*4+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+(async () => {
+  const chk = await fetch('models/check.json', {cache:'no-store'})
+    .then(r => r.json())
+    .catch(() => null);
+  if (!chk) { $('#status').textContent =
+      'No models/check.json — run: .venv/bin/python export_check.py'; return; }
+
+  // The images, drawn once.
+  chk.images.forEach((im, i) => {
+    const cell = document.createElement('div');
+    cell.className = 'wcell';
+    const c = document.createElement('canvas');
+    cell.appendChild(c); drawImg(c, im.pixels_u8);
+    const g = document.createElement('div');
+    g.className = 'wg'; g.textContent = im.glyph;
+    const k = document.createElement('div');
+    k.className = 'wi'; k.textContent = `#${i}`;
+    cell.appendChild(g); cell.appendChild(k);
+    $('#imgs').appendChild(cell);
+  });
+
+  const box = $('#results');
+  let allOk = true;
+
+  for (const [key, ref] of Object.entries(chk.models)) {
+    const model = await Net.load(key);
+    model.key = key;
+
+    let maxProbDiff = 0, maxLogitDiff = 0, predMatches = 0, worst = -1;
+    const n = chk.images.length;
+
+    for (let i = 0; i < n; i++) {
+      // Reproduce data.py's normalization from the raw uint8 pixels, which is
+      // also exactly what the drawing page does: x/255 - pixel_mean.
+      const norm = new Float32Array(1024);
+      for (let j = 0; j < 1024; j++)
+        norm[j] = chk.images[i].pixels_u8[j] / 255 - chk.pixel_mean;
+
+      const r = Net.forward(model, norm, false);
+      const jsPred = r.probs.indexOf(Math.max(...r.probs));
+      if (jsPred === ref.pred[i]) predMatches++;
+
+      for (let c = 0; c < r.probs.length; c++) {
+        const dp = Math.abs(r.probs[c] - ref.probs[i][c]);
+        const dl = Math.abs(r.logits[c] - ref.logits[i][c]);
+        if (dp > maxProbDiff) { maxProbDiff = dp; worst = i; }
+        if (dl > maxLogitDiff) maxLogitDiff = dl;
+      }
+    }
+
+    const ok = predMatches === n && maxProbDiff < 1e-4;
+    allOk = allOk && ok;
+    const pane = document.createElement('div');
+    pane.className = 'pane';
+    pane.style.marginBottom = '10px';
+    pane.innerHTML = `
+      <div class="pane-hd">
+        <span>${ref.title}</span>
+        <span class="badge ${ok ? 'fwd' : 'bwd'}">${ok ? 'MATCH' : 'MISMATCH'}</span>
+      </div>
+      <div style="padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.8">
+        predicted class agrees on <strong>${predMatches}/${n}</strong> images<br>
+        max |p<sub>js</sub> − p<sub>numpy</sub>| = <strong>${maxProbDiff.toExponential(2)}</strong>
+        <span class="dim">(worst on image #${worst})</span><br>
+        max |logit<sub>js</sub> − logit<sub>numpy</sub>| = <strong>${maxLogitDiff.toExponential(2)}</strong>
+      </div>`;
+    box.appendChild(pane);
+  }
+
+  $('#status').textContent = allOk
+    ? 'All models agree: every predicted class matches NumPy.'
+    : 'At least one model disagrees with NumPy — see above.';
+  $('#status').style.color = allOk ? 'var(--fwd)' : 'var(--bwd)';
+})().catch(e => { $('#status').textContent = e.message; });
+</script>
+</body>
+</html>

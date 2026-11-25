@@ -1,0 +1,24 @@
+{
+ "models": [
+  {
+   "key": "softmax",
+   "title": "Softmax regression (1 linear layer)"
+  },
+  {
+   "key": "mlp",
+   "title": "MLP 1024-256-46, ReLU, plain SGD"
+  },
+  {
+   "key": "mlp_momentum",
+   "title": "MLP 1024-256-46, ReLU, momentum 0.9"
+  },
+  {
+   "key": "mlp_adam",
+   "title": "MLP 1024-256-46, ReLU, Adam"
+  },
+  {
+   "key": "cnn",
+   "title": "CNN 3x[conv-ReLU-pool] + FC, Adam"
+  }
+ ]
+}
