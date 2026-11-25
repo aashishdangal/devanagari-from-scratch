@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devanagari net — code visualizer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Devanagari <span class="dim">·</span> from-scratch NumPy net</h1>
+  <div class="hdr-right">
+    <label>model
+      <select id="modelSelect"></select>
+    </label>
+    <span id="accBadge" class="badge">—</span>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-view="trace">Forward / backward trace</button>
+  <button class="tab" data-view="weights">Weights &amp; snapshots</button>
+  <button class="tab" data-view="curves">Training curves</button>
+</nav>
+
+<!-- ============ TRACE VIEW ============ -->
+<section id="view-trace" class="view active">
+
+  <div class="netbar">
+    <div id="netDiagram" class="net"></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnFirst" title="first step">⏮</button>
+    <button id="btnPrev"  title="previous step">◀ step</button>
+    <button id="btnNext"  title="next step">step ▶</button>
+    <button id="btnLast"  title="last step">⏭</button>
+    <span class="sep"></span>
+    <button id="btnLinePrev" title="previous executed line">▲ line</button>
+    <button id="btnLineNext" title="next executed line">▼ line</button>
+    <button id="btnPlay" class="primary" title="play through executed lines">▶ play</button>
+    <span class="sep"></span>
+    <span id="stepLabel" class="steplabel">—</span>
+    <input type="range" id="stepRange" min="0" max="0" value="0">
+  </div>
+
+  <div class="split">
+    <div class="pane code-pane">
+      <div class="pane-hd">
+        <span id="codeFile" class="mono">—</span>
+        <span id="lineInfo" class="dim mono"></span>
+      </div>
+      <div id="codeBox" class="codebox"></div>
+    </div>
+
+    <div class="pane data-pane">
+      <div class="pane-hd">
+        <span id="stepTitle">—</span>
+        <span id="phaseBadge" class="badge">—</span>
+      </div>
+      <div id="stepNote" class="note"></div>
+
+      <div class="sample-strip">
+        <div class="sample-img">
+          <canvas id="sampleCanvas" width="32" height="32"></canvas>
+          <div class="cap">input <span id="sampleLabel" class="dim"></span></div>
+        </div>
+        <div id="probsBox" class="probs"></div>
+      </div>
+
+      <div id="tensors"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ WEIGHTS VIEW ============ -->
+<section id="view-weights" class="view">
+  <div class="controls">
+    <label>snapshot <select id="snapSelect"></select></label>
+    <label>parameter <select id="paramSelect"></select></label>
+    <span id="snapStats" class="dim mono"></span>
+  </div>
+  <div id="weightGrid" class="wgrid"></div>
+  <p class="hint">For the softmax layer, column <em>k</em> of <code>W</code> reshaped to 32×32 is a
+  template for class <em>k</em>: red where ink pushes the logit up, blue where ink pushes it down.</p>
+</section>
+
+<!-- ============ CURVES VIEW ============ -->
+<section id="view-curves" class="view">
+  <div class="curve-wrap">
+    <div class="pane">
+      <div class="pane-hd"><span>Loss</span></div>
+      <canvas id="lossCanvas" width="820" height="320"></canvas>
+    </div>
+    <div class="pane">
+      <div class="pane-hd"><span>Accuracy</span></div>
+      <canvas id="accCanvas" width="820" height="320"></canvas>
+    </div>
+  </div>
+  <div id="hyper" class="hyper"></div>
+</section>
+
+<footer>
+  <span id="status" class="dim"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
