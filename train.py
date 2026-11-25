@@ -15,7 +15,7 @@ import data
 import layers as layers_module
 import gradcheck
 import tracer as tracer_module
-from layers import SoftmaxRegression, MLP
+from layers import SoftmaxRegression, MLP, CNN
 from optim import SGD, Momentum, Adam
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +111,10 @@ def build_mlp(meta, seed=0, hidden=256):
                n_classes=meta["n_classes"], seed=seed)
 
 
+def build_cnn(meta, seed=0):
+    return CNN(n_classes=meta["n_classes"], channels=(16, 32, 64), seed=seed)
+
+
 # key -> (display title, builder, (optimizer, kwargs), needs_flat_input)
 MODELS = {
     "softmax":      ("Softmax regression (1 linear layer)", build_softmax,
@@ -121,6 +125,8 @@ MODELS = {
                      ("momentum", {"lr": 0.05, "mu": 0.9, "lr_decay": 0.92}), True),
     "mlp_adam":     ("MLP 1024-256-46, ReLU, Adam", build_mlp,
                      ("adam", {"lr": 1e-3, "lr_decay": 0.92}), True),
+    "cnn":          ("CNN 3x[conv-ReLU-pool] + FC, Adam", build_cnn,
+                     ("adam", {"lr": 1.5e-3, "lr_decay": 0.85}), False),
 }
 
 OPTIMS = {"sgd": SGD, "momentum": Momentum, "adam": Adam}

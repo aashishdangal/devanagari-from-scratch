@@ -268,3 +268,238 @@ class MLP:
     backward = SoftmaxRegression.backward
     predict = SoftmaxRegression.predict
     param_items = SoftmaxRegression.param_items
+
+
+# =====================================================================
+# Stage 4: convolution, pooling, flattening
+# =====================================================================
+
+def im2col(x, kh, kw, stride=1, pad=0):
+    """(N, C, H, W) -> (N, C*kh*kw, OH*OW): every sliding patch as a column.
+
+    Convolution's inner sum over (c, u, v) is a dot product between a
+    flattened patch and a flattened filter. Lay the patches out as rows and
+    the whole convolution becomes ONE matmul that BLAS can run at full speed,
+    instead of a six-deep Python loop.
+
+    The price is memory: with a 3x3 kernel each input pixel is copied into up
+    to 9 columns. ~9x the memory for ~100x the speed.
+
+    Built from kh*kw strided slice assignments rather than fancy indexing:
+    for a fixed kernel offset (u, v), the patch elements at that offset form
+    one regular strided slice of the padded input. Nine vectorized copies,
+    no index arrays to build.
+    """
+    N, C, H, W = x.shape
+    OH = (H + 2 * pad - kh) // stride + 1
+    OW = (W + 2 * pad - kw) // stride + 1
+    xp = np.pad(x, ((0, 0), (0, 0), (pad, pad), (pad, pad))) if pad else x
+
+    cols = np.empty((N, C, kh, kw, OH, OW), dtype=x.dtype)
+    for u in range(kh):
+        u_hi = u + stride * OH
+        for v in range(kw):
+            v_hi = v + stride * OW
+            cols[:, :, u, v, :, :] = xp[:, :, u:u_hi:stride, v:v_hi:stride]
+    return cols.reshape(N, C * kh * kw, OH * OW), (OH, OW)
+
+
+def col2im(cols, x_shape, kh, kw, stride=1, pad=0):
+    """Inverse-shaped SCATTER-ADD of im2col. (N, C*kh*kw, OH*OW) -> (N,C,H,W)
+
+    This is NOT the inverse of im2col, and that distinction is the whole
+    point. Because patches overlap, one input pixel appears in several
+    columns. The chain rule says a value used in several places receives the
+    SUM of the gradients from each use, so we accumulate with `+=`.
+
+    Writing `=` here instead of `+=` is the classic convolution bug: the
+    forward pass still looks perfectly fine and the network still trains,
+    just worse. gradcheck catches it immediately, which is exactly why we
+    check before training.
+    """
+    N, C, H, W = x_shape
+    OH = (H + 2 * pad - kh) // stride + 1
+    OW = (W + 2 * pad - kw) // stride + 1
+    cols = cols.reshape(N, C, kh, kw, OH, OW)
+
+    xp = np.zeros((N, C, H + 2 * pad, W + 2 * pad), dtype=cols.dtype)
+    for u in range(kh):
+        u_hi = u + stride * OH
+        for v in range(kw):
+            v_hi = v + stride * OW
+            xp[:, :, u:u_hi:stride, v:v_hi:stride] += cols[:, :, u, v, :, :]
+    return xp[:, :, pad:pad + H, pad:pad + W] if pad else xp
+
+
+class Conv2D(Layer):
+    """2-D convolution via im2col.
+
+    W has shape (F, C, kh, kw), b has shape (F,).
+    forward:  x (N, C, H, W) -> out (N, F, OH, OW)
+
+    He init here uses fan_in = C*kh*kw, the number of inputs each output unit
+    actually sums over -- NOT the number of parameters. The variance argument
+    behind He init counts terms in the sum, and weight sharing does not change
+    how many terms there are.
+    """
+
+    def __init__(self, c_in, c_out, k=3, stride=1, pad=1, rng=None, name=None):
+        super().__init__()
+        rng = rng or np.random.default_rng(0)
+        fan_in = c_in * k * k
+        self.params["W"] = (rng.standard_normal((c_out, c_in, k, k))
+                            * np.sqrt(2.0 / fan_in)).astype(np.float64)
+        self.params["b"] = np.zeros(c_out, dtype=np.float64)
+        self.k, self.stride, self.pad = k, stride, pad
+        self.c_in, self.c_out = c_in, c_out
+        self.name = name or f"Conv({c_in}->{c_out}, {k}x{k})"
+
+    def forward(self, x):
+        N, C, H, W = x.shape
+        k, s, p = self.k, self.stride, self.pad
+        cols, (OH, OW) = im2col(x, k, k, s, p)          # (N, C*k*k, OH*OW)
+        # (N, C*k*k, L) -> (N*L, C*k*k): one row per output position.
+        cols_flat = cols.transpose(0, 2, 1).reshape(N * OH * OW, C * k * k)
+        W_row = self.params["W"].reshape(self.c_out, -1).T   # (C*k*k, F)
+
+        out = cols_flat @ W_row + self.params["b"]           # (N*L, F)
+        out = out.reshape(N, OH, OW, self.c_out).transpose(0, 3, 1, 2)
+
+        self.cache.update(x_shape=x.shape, cols_flat=cols_flat, OH=OH, OW=OW)
+        return out
+
+    def backward(self, dout):
+        N, C, H, W = self.cache["x_shape"]
+        k, s, p = self.k, self.stride, self.pad
+        OH, OW = self.cache["OH"], self.cache["OW"]
+        cols_flat = self.cache["cols_flat"]
+
+        # Match the forward layout: one row per output position.
+        dout_r = dout.transpose(0, 2, 3, 1).reshape(N * OH * OW, self.c_out)
+
+        # Identical in form to Linear's gradients, because after im2col this
+        # IS a linear layer: the batch axis is now (sample x position), which
+        # is precisely what weight sharing means -- every position contributes
+        # to the same filter's gradient.
+        self.grads["W"] = (cols_flat.T @ dout_r).T.reshape(self.params["W"].shape)
+        self.grads["b"] = dout_r.sum(axis=0)
+
+        dcols_flat = dout_r @ self.params["W"].reshape(self.c_out, -1)  # (N*L, C*k*k)
+        dcols = dcols_flat.reshape(N, OH * OW, C * k * k).transpose(0, 2, 1)
+        return col2im(dcols, (N, C, H, W), k, k, s, p)
+
+    def out_shape(self, in_shape):
+        N, C, H, W = in_shape
+        OH = (H + 2 * self.pad - self.k) // self.stride + 1
+        OW = (W + 2 * self.pad - self.k) // self.stride + 1
+        return (N, self.c_out, OH, OW)
+
+
+class MaxPool2D(Layer):
+    """Non-overlapping max pooling (pool == stride).
+
+    forward:  (N, C, H, W) -> (N, C, H//p, W//p)
+
+    d(max)/dx is 1 for the argmax and 0 for every other element, so backward
+    ROUTES the incoming gradient to exactly one position per window and
+    writes zeros everywhere else. Nothing is averaged or spread.
+
+    Implemented by reshaping each window into a length p*p axis and calling
+    argmax on it, which keeps everything vectorized. Ties go to the first
+    maximum; exact ties are measure-zero in float arithmetic.
+
+    Like ReLU, this is piecewise linear with kinks, so finite differences are
+    invalid wherever a nudge changes which element wins a window.
+    """
+
+    def __init__(self, pool=2, name=None):
+        super().__init__()
+        self.pool = pool
+        self.name = name or f"MaxPool({pool}x{pool})"
+
+    def forward(self, x):
+        N, C, H, W = x.shape
+        p = self.pool
+        if H % p or W % p:
+            raise ValueError(f"MaxPool{p}: {H}x{W} is not divisible by {p}")
+        OH, OW = H // p, W // p
+        # (N,C,OH,p,OW,p) -> (N,C,OH,OW,p*p): each window flattened on the last axis.
+        xr = (x.reshape(N, C, OH, p, OW, p)
+               .transpose(0, 1, 2, 4, 3, 5)
+               .reshape(N, C, OH, OW, p * p))
+        idx = xr.argmax(axis=-1)
+        out = np.take_along_axis(xr, idx[..., None], axis=-1).squeeze(-1)
+        self.cache.update(idx=idx, x_shape=x.shape)
+        return out
+
+    def backward(self, dout):
+        N, C, H, W = self.cache["x_shape"]
+        p = self.pool
+        OH, OW = H // p, W // p
+        idx = self.cache["idx"]
+
+        dxr = np.zeros((N, C, OH, OW, p * p), dtype=dout.dtype)
+        # Place each incoming gradient at the winning position only.
+        np.put_along_axis(dxr, idx[..., None], dout[..., None], axis=-1)
+        return (dxr.reshape(N, C, OH, OW, p, p)
+                   .transpose(0, 1, 2, 4, 3, 5)
+                   .reshape(N, C, H, W))
+
+    def out_shape(self, in_shape):
+        N, C, H, W = in_shape
+        return (N, C, H // self.pool, W // self.pool)
+
+
+class Flatten(Layer):
+    """(N, C, H, W) -> (N, C*H*W). No parameters; backward just reshapes back."""
+
+    def __init__(self, name=None):
+        super().__init__()
+        self.name = name or "Flatten"
+
+    def forward(self, x):
+        self.cache["shape"] = x.shape
+        return x.reshape(x.shape[0], -1)
+
+    def backward(self, dout):
+        return dout.reshape(self.cache["shape"])
+
+    def out_shape(self, in_shape):
+        return (in_shape[0], int(np.prod(in_shape[1:])))
+
+
+class CNN:
+    """Stage 4:  [Conv-ReLU-Pool] x3  ->  Flatten  ->  Linear
+
+      32x32x1  -> conv 16 -> pool -> 16x16x16
+               -> conv 32 -> pool ->  8x8x32
+               -> conv 64 -> pool ->  4x4x64 = 1024
+               -> Linear(1024 -> 46)
+
+    ~70k parameters, about a QUARTER of the MLP's 273k. If weight sharing is
+    the real advantage, this should beat the MLP with far fewer parameters and
+    a smaller train/test gap. If it needs more parameters to win, the claim
+    was wrong.
+    """
+
+    def __init__(self, n_classes=46, channels=(16, 32, 64), seed=0):
+        rng = np.random.default_rng(seed)
+        c_prev, size = 1, 32
+        self.layers = []
+        for c in channels:
+            self.layers += [Conv2D(c_prev, c, k=3, stride=1, pad=1, rng=rng),
+                            ReLU(), MaxPool2D(2)]
+            c_prev, size = c, size // 2
+        self.layers += [
+            Flatten(),
+            Linear(c_prev * size * size, n_classes,
+                   weight_scale=np.sqrt(1.0 / (c_prev * size * size)), rng=rng,
+                   name=f"Linear({c_prev*size*size}->{n_classes})"),
+        ]
+        self.criterion = SoftmaxCrossEntropy()
+
+    forward = SoftmaxRegression.forward
+    loss = SoftmaxRegression.loss
+    backward = SoftmaxRegression.backward
+    predict = SoftmaxRegression.predict
+    param_items = SoftmaxRegression.param_items
