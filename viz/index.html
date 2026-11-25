@@ -21,6 +21,7 @@
   <button class="tab active" data-view="trace">Forward / backward trace</button>
   <button class="tab" data-view="weights">Weights &amp; snapshots</button>
   <button class="tab" data-view="curves">Training curves</button>
+  <button class="tab" data-view="confusion">Confusion matrix</button>
 </nav>
 
 <!-- ============ TRACE VIEW ============ -->
@@ -98,6 +99,34 @@
     </div>
   </div>
   <div id="hyper" class="hyper"></div>
+</section>
+
+<!-- ============ CONFUSION VIEW ============ -->
+<section id="view-confusion" class="view">
+  <div class="controls">
+    <label>scale
+      <select id="confScale">
+        <option value="log">log10(count + 1)</option>
+        <option value="linear">linear count</option>
+        <option value="rownorm">row-normalized (recall)</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="hideDiag" checked> hide the diagonal</label>
+    <span id="confInfo" class="dim mono"></span>
+  </div>
+  <div class="conf-wrap">
+    <div class="pane">
+      <div class="pane-hd"><span>true (row) &times; predicted (column)</span>
+        <span id="confHover" class="dim mono">hover a cell</span></div>
+      <canvas id="confCanvas" width="720" height="720"></canvas>
+    </div>
+    <div class="pane">
+      <div class="pane-hd"><span>Most-confused pairs</span></div>
+      <div id="pairList" class="pairs"></div>
+      <div class="pane-hd"><span>Hardest classes (lowest recall)</span></div>
+      <div id="hardList" class="pairs"></div>
+    </div>
+  </div>
 </section>
 
 <footer>

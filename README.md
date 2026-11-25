@@ -17,6 +17,7 @@ PIL and matplotlib are used for loading images and drawing plots.
 | 3b | same MLP + momentum (mu 0.9) | 273,198 | **94.36%** | lr 0.05 (decay 0.92). Best MLP, fastest to converge |
 | 3b | same MLP + Adam | 273,198 | **94.02%** | lr 1e-3 (decay 0.92), the paper's untuned default |
 | 4 | CNN 3×[conv-ReLU-pool] + FC, Adam | **70,446** | **98.33%** | 15 epochs, lr 1.5e-3 (decay 0.85). ~45 s/epoch |
+| 5 | evaluation | — | — | hand-built confusion matrix, per-class recall/precision, most-confused pairs |
 
 Chance is 1/46 = **2.17%**.
 
@@ -36,6 +37,52 @@ Chance is 1/46 = **2.17%**.
   using **a quarter of the parameters**, and its train/test gap is 1.67 points
   against the MLP's ~5.6. Capacity was never the MLP's problem; position
   sensitivity was.
+
+## Stage 5: what the models actually confuse
+
+```bash
+.venv/bin/python evaluate.py          # all models
+.venv/bin/python evaluate.py cnn      # just one
+```
+
+The confusion matrix is built in one pass, no loop over classes: flatten the
+pair `(true, pred)` into the single integer `K*i + j`, `bincount` it, reshape
+to `K×K`. Three identities are asserted every run — the matrix sums to N, its
+diagonal equals the number correct, and row *i* equals the number of true *i*'s.
+
+The CNN's remaining errors are **linguistically real**, not noise. Its worst
+pairs differ by a single stroke:
+
+| pair | errors | what differs |
+|------|--------|--------------|
+| ढ ↔ द | 9 | ढ is द with an extra loop |
+| थ ↔ ध | 8 | the inner stroke |
+| ध ↔ घ | 7 | left-side curve |
+| ब ↔ व | 7 | one inner stroke |
+| ड ↔ ङ | 6 | the dot/tail |
+| थ ↔ य | 5 | the inner stroke again |
+
+Hardest class is **घ** at 95.3% recall; **०, ण, प** are at 100%. These are the
+pairs the drawing tester will get wrong too, so they're worth knowing before
+blaming the preprocessing.
+
+Head-to-head on the same 13,800 test images, MLP (momentum) vs CNN:
+
+```
+CNN fixed      619  images the MLP got wrong
+CNN broke       71  images the MLP got right
+both wrong     159  (1.15% of the test set)
+net gain       548  = 3.97 points
+```
+
+The CNN is not just "better on average" — it fixes nearly 9 images for every
+one it breaks. The 159 both-wrong images are the genuinely ambiguous ones.
+
+Per-class recall and precision are reported separately on purpose: recall
+divides by a **row** ("of the true ढ's, how many did we find?"), precision by a
+**column** ("of everything we called ढ, how much really was ढ?"). They answer
+different questions. Because this test set is exactly balanced, overall
+accuracy happens to equal mean recall — which is not true in general.
 
 ## Setup
 
@@ -91,6 +138,9 @@ because the page reads `../traces/*.json`.
   are per-character templates; the MLP's first layer is 256 per-unit receptive
   fields; conv filter banks and feature maps are tiled into grid images.
 - **Training curves** — loss and train/test accuracy per epoch.
+- **Confusion matrix** — true × predicted, log / linear / row-normalized, with
+  the diagonal hideable so colour shows error only. Hover any cell for the
+  plain-English reading; click a pair to highlight both its cells.
 
 The line highlighting is real: `tracer.py` installs `sys.settrace` during a
 traced step and records the actual sequence of lines executed inside project
@@ -162,6 +212,8 @@ pooling layers removed — that one must pass on the maximum, and it does
 | `gradcheck.py` | central-difference gradient checking, kink-aware |
 | `train.py` | training loop, evaluation, trace + weight export |
 | `tracer.py` | records one sample's forward/backward pass to `traces/*.json` |
+| `evaluate.py` | confusion matrix, per-class recall/precision, confused pairs |
+| `retrace.py` | regenerate a trace from saved weights without retraining |
 | `viz/` | the static visualizer site |
 
 Every layer obeys one contract — `forward(x)` caches what `backward(dout)`

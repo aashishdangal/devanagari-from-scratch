@@ -484,6 +484,9 @@ async function loadTrace(key) {
     .map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
 
   renderSample(); renderStep(); renderWeightsView(); renderCurves();
+  CONF_SEL = null;
+  if ($('#view-confusion').classList.contains('active'))
+    await loadEval().then(renderConfusion);
   $('#status').textContent =
     `${TRACE.title} · traced ${TRACE.created} · ${TRACE.steps.length} steps · ` +
     `${TRACE.history.epoch.length} epochs logged`;
@@ -542,8 +545,153 @@ $$('.tab').forEach(t => t.onclick = () => {
   $('#view-' + t.dataset.view).classList.add('active');
   if (t.dataset.view === 'curves') renderCurves();
   if (t.dataset.view === 'weights') renderWeightsView();
+  if (t.dataset.view === 'confusion') loadEval().then(renderConfusion);
 });
 $('#snapSelect').onchange = renderWeightsView;
 $('#paramSelect').onchange = renderWeightsView;
 
 init().catch(e => { $('#status').textContent = e.message; });
+
+/* ======================= confusion matrix view ======================= */
+
+let EVAL = null;        // traces/eval.json, loaded once
+let CONF_SEL = null;    // [i, j] cell highlighted from the pair list
+
+async function loadEval() {
+  if (EVAL !== null) return EVAL;
+  try {
+    const r = await fetch('../traces/eval.json', { cache: 'no-store' });
+    EVAL = r.ok ? await r.json() : false;
+  } catch (e) { EVAL = false; }
+  return EVAL;
+}
+
+/* Magma-ish ramp: dark -> purple -> orange -> pale. Perceptually ordered,
+   so "bigger" always reads as "brighter" rather than just "different". */
+function magma(t) {
+  t = Math.max(0, Math.min(1, t));
+  const stops = [[0,[8,8,20]], [0.25,[70,20,90]], [0.5,[160,45,85]],
+                 [0.75,[232,110,55]], [1,[252,232,190]]];
+  for (let k = 1; k < stops.length; k++) {
+    if (t <= stops[k][0]) {
+      const [t0, c0] = stops[k - 1], [t1, c1] = stops[k];
+      const f = (t - t0) / (t1 - t0);
+      return c0.map((v, i) => Math.round(v + f * (c1[i] - v)));
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+function renderConfusion() {
+  const box = $('#confCanvas');
+  if (!EVAL || !EVAL.models || !TRACE) return;
+  const m = EVAL.models[TRACE.model_key];
+  const info = $('#confInfo');
+  if (!m) {
+    info.textContent = `no evaluation data for "${TRACE.model_key}" — run evaluate.py`;
+    box.getContext('2d').clearRect(0, 0, box.width, box.height);
+    $('#pairList').innerHTML = ''; $('#hardList').innerHTML = '';
+    return;
+  }
+
+  const K = EVAL.meta.n_classes, glyphs = EVAL.meta.glyphs, names = EVAL.meta.class_names;
+  const C = m.confusion;
+  const mode = $('#confScale').value;
+  const hideDiag = $('#hideDiag').checked;
+
+  // Build the value we actually colour by.
+  const vals = [];
+  let vmax = 0;
+  for (let i = 0; i < K; i++) {
+    const rowSum = C[i].reduce((a, b) => a + b, 0) || 1;
+    const row = [];
+    for (let j = 0; j < K; j++) {
+      let v = C[i][j];
+      if (hideDiag && i === j) v = 0;
+      if (mode === 'log') v = Math.log10(v + 1);
+      else if (mode === 'rownorm') v = v / rowSum;
+      row.push(v);
+      vmax = Math.max(vmax, v);
+    }
+    vals.push(row);
+  }
+  if (vmax === 0) vmax = 1;
+
+  // Draw with a margin for the glyph axis labels.
+  const pad = 30, cell = Math.floor((box.width - pad) / K), size = pad + cell * K;
+  box.width = size; box.height = size;
+  const ctx = box.getContext('2d');
+  ctx.fillStyle = '#161922'; ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      const [r, g, b] = magma(vals[i][j] / vmax);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(pad + j * cell, pad + i * cell, cell - 1, cell - 1);
+    }
+  }
+  // Axis glyphs.
+  ctx.font = `${Math.min(13, cell)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#8b93a7'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let k = 0; k < K; k++) {
+    ctx.fillText(glyphs[k], pad + k * cell + cell / 2, pad / 2);       // predicted, top
+    ctx.fillText(glyphs[k], pad / 2, pad + k * cell + cell / 2);       // true, left
+  }
+  if (CONF_SEL) {
+    ctx.strokeStyle = '#6ea8fe'; ctx.lineWidth = 2;
+    for (const [i, j] of [CONF_SEL, [CONF_SEL[1], CONF_SEL[0]]])
+      ctx.strokeRect(pad + j * cell - 1, pad + i * cell - 1, cell + 1, cell + 1);
+  }
+
+  info.textContent = `${m.n_test} test images · accuracy ${(m.accuracy * 100).toFixed(2)}%` +
+    ` · ${hideDiag ? 'diagonal hidden, so colour is error only' : 'diagonal shown'}`;
+
+  // Hover readout: which cell, and what it means in words.
+  box.onmousemove = (ev) => {
+    const r = box.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * (box.width / r.width);
+    const y = (ev.clientY - r.top) * (box.height / r.height);
+    const j = Math.floor((x - pad) / cell), i = Math.floor((y - pad) / cell);
+    if (i < 0 || j < 0 || i >= K || j >= K) { $('#confHover').textContent = 'hover a cell'; return; }
+    $('#confHover').textContent = i === j
+      ? `${glyphs[i]} correct ${C[i][i]}/300 (recall ${(m.recall[i] * 100).toFixed(1)}%)`
+      : `true ${glyphs[i]} ${names[i]} → called ${glyphs[j]} ${names[j]} : ${C[i][j]}`;
+  };
+  box.onmouseleave = () => { $('#confHover').textContent = 'hover a cell'; };
+
+  // Pair list.
+  const pl = $('#pairList');
+  pl.innerHTML = '';
+  m.pairs.slice(0, 12).forEach((p) => {
+    const row = document.createElement('div');
+    row.className = 'pairrow';
+    row.innerHTML = `<span class="pg">${p.a_glyph}</span><span class="dim">↔</span>
+      <span class="pg">${p.b_glyph}</span>
+      <span class="pn">${p.a_name} / ${p.b_name}</span>
+      <span class="pc">${p.total}</span>`;
+    row.onclick = () => {
+      CONF_SEL = (CONF_SEL && CONF_SEL[0] === p.a && CONF_SEL[1] === p.b)
+        ? null : [p.a, p.b];
+      renderConfusion();
+    };
+    if (CONF_SEL && CONF_SEL[0] === p.a && CONF_SEL[1] === p.b) row.classList.add('sel');
+    pl.appendChild(row);
+  });
+
+  // Hardest classes by recall.
+  const hl = $('#hardList');
+  hl.innerHTML = '';
+  m.recall.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]).slice(0, 10)
+    .forEach(([v, i]) => {
+      const row = C[i].map((c, j) => [j === i ? -1 : c, j]).sort((a, b) => b[0] - a[0])[0];
+      const d = document.createElement('div');
+      d.className = 'pairrow';
+      d.innerHTML = `<span class="pg">${glyphs[i]}</span>
+        <span class="pn">${names[i]} · mostly called ${glyphs[row[1]]}</span>
+        <span class="pc">${(v * 100).toFixed(1)}%</span>`;
+      hl.appendChild(d);
+    });
+}
+
+$('#confScale').onchange = renderConfusion;
+$('#hideDiag').onchange = renderConfusion;

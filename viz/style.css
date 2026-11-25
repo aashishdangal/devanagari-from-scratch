@@ -121,3 +121,19 @@ code{font-family:var(--mono);background:var(--panel2);padding:1px 5px;border-rad
   padding:4px 9px}
 
 footer{padding:10px 18px;border-top:1px solid var(--line);font-size:12px}
+
+/* ---- confusion view ---- */
+.conf-wrap{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:14px}
+@media(max-width:1100px){.conf-wrap{grid-template-columns:1fr}}
+#confCanvas{width:100%;height:auto;display:block;image-rendering:auto}
+.pairs{padding:8px 12px;overflow:auto;max-height:330px;display:flex;
+  flex-direction:column;gap:4px}
+.pairrow{display:flex;align-items:center;gap:9px;font-size:12px;
+  padding:4px 7px;border-radius:6px;background:var(--panel2);cursor:pointer}
+.pairrow:hover{background:#252a38}
+.pairrow.sel{outline:1px solid var(--accent)}
+.pairrow .pg{font-size:19px;min-width:26px;text-align:center}
+.pairrow .pn{flex:1;color:var(--dim);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-size:11px}
+.pairrow .pc{font-family:var(--mono);color:var(--warm);min-width:30px;text-align:right}
+label input[type=checkbox]{accent-color:var(--accent)}
