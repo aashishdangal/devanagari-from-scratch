@@ -38,6 +38,8 @@ const fmt = (v, dp = 0) => {
 function matrix(mat, { label = '', dp = 0, marks = {}, cellCls = '', cls = '',
                        rowLabels = null, colLabels = null } = {}) {
   const [h, w] = M.shape(mat);
+  /* "-0.9630" is seven characters and will not fit the standard cell. */
+  if (dp >= 4) cellCls += ' w4';
   const wrap = document.createElement('div');
   wrap.className = 'mat ' + cls;
   if (label) {
