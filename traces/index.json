@@ -39,6 +39,14 @@
    "created": "2026-11-25 21:48:45",
    "test_acc": 0.983333,
    "n_steps": 25
+  },
+  {
+   "key": "cnn_aug",
+   "title": "CNN 3x[conv-ReLU-pool] + FC, Adam + augment",
+   "file": "cnn_aug.json",
+   "created": "2026-12-15 20:26:44",
+   "test_acc": 0.989638,
+   "n_steps": 25
   }
  ]
 }

@@ -13,6 +13,7 @@ Writes viz/models/check.json, read by viz/check.html.
 """
 import json, os, numpy as np
 import data, train as train_module
+from export_weights import discover, resolve
 from train import set_dtype
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,11 +35,13 @@ def main():
 
     Xn = data.normalize(X_u8[idx], meta["pixel_mean"])
 
-    for key in train_module.MODELS:
+    # discover() also finds tagged runs (cnn_aug), which share a base
+    # architecture but need checking in their own right -- they are different
+    # weights, so a browser/NumPy disagreement could hide in any one of them.
+    for key in discover():
         wpath = os.path.join(HERE, "weights", f"{key}.npz")
-        if not os.path.exists(wpath):
-            continue
-        title, builder, _, flat = train_module.MODELS[key]
+        base, title = resolve(key)
+        _, builder, _, flat = train_module.MODELS[base]
         model = (builder(meta, seed=0, hidden=256)
                  if builder is train_module.build_mlp else builder(meta, seed=0))
         saved = np.load(wpath)

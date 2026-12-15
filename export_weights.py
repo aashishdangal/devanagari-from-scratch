@@ -47,13 +47,38 @@ def describe_layer(layer):
     raise TypeError(f"no browser export defined for layer type {t}")
 
 
+def resolve(key):
+    """Map a weights key to (builder key, display title).
+
+    A tagged run -- `train.py --model cnn --augment --tag aug` -> cnn_aug --
+    has exactly the architecture of its base model; only the learned values
+    differ. So resolve the LONGEST registry key that prefixes it, which keeps
+    mlp_momentum_aug pointing at mlp_momentum rather than at mlp. The title
+    comes from the run's own trace when there is one, because train.py already
+    recorded the variant there ("... + augment").
+    """
+    if key in train_module.MODELS:
+        return key, train_module.MODELS[key][0]
+    bases = [k for k in train_module.MODELS if key.startswith(k + "_")]
+    if not bases:
+        raise KeyError(f"{key}: no model in train.MODELS matches it")
+    base = max(bases, key=len)
+    title = f"{train_module.MODELS[base][0]} + {key[len(base) + 1:]}"
+    tpath = os.path.join(HERE, "traces", f"{key}.json")
+    if os.path.exists(tpath):
+        with open(tpath) as fh:
+            title = json.load(fh).get("title", title)
+    return base, title
+
+
 def export(key, meta):
     wpath = os.path.join(HERE, "weights", f"{key}.npz")
     if not os.path.exists(wpath):
         print(f"  {key}: no weights/{key}.npz, skipping")
         return False
 
-    title, builder, _, flat = train_module.MODELS[key]
+    base, title = resolve(key)
+    _, builder, _, flat = train_module.MODELS[base]
     model = (builder(meta, seed=0, hidden=256)
              if builder is train_module.build_mlp else builder(meta, seed=0))
     saved = np.load(wpath)
@@ -99,17 +124,31 @@ def export(key, meta):
     return True
 
 
+def discover():
+    """Every checkpoint in weights/, baselines in registry order, each tagged
+    variant right after the model it came from."""
+    saved = {f[:-4] for f in os.listdir(os.path.join(HERE, "weights"))
+             if f.endswith(".npz")}
+    keys = []
+    for base in train_module.MODELS:
+        if base in saved:
+            keys.append(base)
+        keys += sorted(k for k in saved
+                       if k != base and k.startswith(base + "_")
+                       and resolve(k)[0] == base)
+    return keys
+
+
 def main():
     meta = data.load_meta()
-    keys = sys.argv[1:] or [k for k in train_module.MODELS
-                            if os.path.exists(os.path.join(HERE, "weights", f"{k}.npz"))]
+    keys = sys.argv[1:] or discover()
     print("exporting:", ", ".join(keys))
     exported = [k for k in keys if export(k, meta)]
 
     # An index so the Test page can populate its model picker with no backend.
     with open(os.path.join(OUT, "index.json"), "w") as fh:
         json.dump({"models": [
-            {"key": k, "title": train_module.MODELS[k][0]} for k in exported
+            {"key": k, "title": resolve(k)[1]} for k in exported
         ]}, fh, ensure_ascii=False, indent=1)
     print(f"\nindex -> viz/models/index.json ({len(exported)} models)")
 

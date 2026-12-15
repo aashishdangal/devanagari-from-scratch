@@ -182,33 +182,68 @@ def evaluate_model(key, y_true, meta, verbose=True):
     }
 
 
+def discover_keys():
+    """Baselines in ORDER, each tagged variant (cnn_aug) right after its base."""
+    saved = {f[:-len("_preds.npy")] for f in os.listdir(TRACES)
+             if f.endswith("_preds.npy")}
+    keys = []
+    for base in ORDER:
+        if base in saved:
+            keys.append(base)
+        keys += sorted(k for k in saved if k.startswith(base + "_")
+                       and k not in ORDER
+                       and not any(k.startswith(o + "_") for o in ORDER
+                                   if len(o) > len(base)))
+    return keys
+
+
+def head_to_head(a_key, b_key, y_true, results):
+    """Image-level diff between two models' predictions.
+
+    Accuracy alone cannot tell "fixed 600, broke 50" from "fixed 60, broke a
+    net 0" -- the same delta can hide very different behaviour, so count the
+    four cells directly.
+    """
+    if a_key not in results or b_key not in results:
+        return None
+    a = np.load(os.path.join(TRACES, f"{a_key}_preds.npy"))
+    b = np.load(os.path.join(TRACES, f"{b_key}_preds.npy"))
+    both_wrong = int(((a != y_true) & (b != y_true)).sum())
+    fixed = int(((a != y_true) & (b == y_true)).sum())
+    broken = int(((a == y_true) & (b != y_true)).sum())
+    print(f"\n{'='*74}\n{a_key} vs {b_key}, same {len(y_true):,} test images\n{'='*74}")
+    print(f"  {b_key} fixed   {fixed:>5}  images {a_key} got wrong")
+    print(f"  {b_key} broke   {broken:>5}  images {a_key} got right")
+    print(f"  both wrong     {both_wrong:>5}  ({both_wrong/len(y_true)*100:.2f}% of the test set)")
+    print(f"  net gain       {fixed-broken:>5}  = {(fixed-broken)/len(y_true)*100:.2f} points")
+    return {"a": a_key, "b": b_key, "fixed": fixed, "broken": broken,
+            "both_wrong": both_wrong}
+
+
 def main():
     meta = data.load_meta()
     y_true = np.load(os.path.join(HERE, "data", "cache", "y_test.npy"))
     os.makedirs(FIGURES, exist_ok=True)
 
-    keys = sys.argv[1:] or [k for k in ORDER
-                            if os.path.exists(os.path.join(TRACES, f"{k}_preds.npy"))]
+    keys = sys.argv[1:] or discover_keys()
     results = {}
     for k in keys:
         r = evaluate_model(k, y_true, meta)
         if r:
             results[k] = r
 
-    # Cross-model summary: where did the CNN fix the MLP's mistakes?
-    if "cnn" in results and "mlp_momentum" in results:
-        a = np.load(os.path.join(TRACES, "mlp_momentum_preds.npy"))
-        b = np.load(os.path.join(TRACES, "cnn_preds.npy"))
-        both_wrong = int(((a != y_true) & (b != y_true)).sum())
-        fixed = int(((a != y_true) & (b == y_true)).sum())
-        broken = int(((a == y_true) & (b != y_true)).sum())
-        print(f"\n{'='*74}\nMLP(momentum) vs CNN, same 13,800 test images\n{'='*74}")
-        print(f"  CNN fixed      {fixed:>5}  images the MLP got wrong")
-        print(f"  CNN broke      {broken:>5}  images the MLP got right")
-        print(f"  both wrong     {both_wrong:>5}  ({both_wrong/len(y_true)*100:.2f}% of the test set)")
-        print(f"  net gain       {fixed-broken:>5}  = {(fixed-broken)/len(y_true)*100:.2f} points")
-        results["_comparison"] = {"fixed": fixed, "broken": broken,
-                                  "both_wrong": both_wrong}
+    # Cross-model summaries: architecture (MLP -> CNN), then augmentation
+    # (CNN -> CNN+aug). Both answer "what changed, image by image".
+    cmp_mlp = head_to_head("mlp_momentum", "cnn", y_true, results)
+    if cmp_mlp:
+        results["_comparison"] = {"fixed": cmp_mlp["fixed"],
+                                  "broken": cmp_mlp["broken"],
+                                  "both_wrong": cmp_mlp["both_wrong"]}
+    cmp_aug = head_to_head("cnn", "cnn_aug", y_true, results)
+    if cmp_aug:
+        results["_comparison_aug"] = {"fixed": cmp_aug["fixed"],
+                                      "broken": cmp_aug["broken"],
+                                      "both_wrong": cmp_aug["both_wrong"]}
 
     out = os.path.join(TRACES, "eval.json")
     with open(out, "w") as fh:
