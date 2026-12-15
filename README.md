@@ -21,7 +21,6 @@ PIL and matplotlib are used for loading images and drawing plots.
 | 6 | browser letter tester | — | — | draw a character, forward pass re-written in JS, verified against NumPy |
 | 7 | regularization + augmentation | — | see ablation below | L2, inverted dropout and affine/elastic warps, all hand-written and gradient-checked |
 | 8 | **CNN + augmentation, Adam** | **70,446** | **98.96%** | 20 epochs, lr 1.5e-3 (decay 0.85). Best model in the project. Train/test gap 0.38 points |
-| 8 | **CNN + augmentation, Adam** | **70,446** | **98.96%** | 20 epochs, lr 1.5e-3 (decay 0.85). Best model in the project. Train/test gap 0.38 points |
 | 9 | explainer page | — | — | every operation stepped through on 5×5 toy inputs, cross-checked against `layers.py` |
 
 Chance is 1/46 = **2.17%**.
@@ -42,12 +41,6 @@ Chance is 1/46 = **2.17%**.
   using **a quarter of the parameters**, and its train/test gap is 1.67 points
   against the MLP's ~5.6. Capacity was never the MLP's problem; position
   sensitivity was.
-- **The CNN was memorizing too, and augmentation stopped it.** At 100.00% train
-  against 98.33% test it had the training set by heart. Trained on warped copies
-  instead, it reaches **98.96%** with a train/test gap of **0.38 points** — the
-  gap closed by more than four fifths, and the accuracy went up rather than
-  down. Regularization trades training fit for generalization; augmentation
-  simply gave it more to learn from.
 - **The CNN was memorizing too, and augmentation stopped it.** At 100.00% train
   against 98.33% test it had the training set by heart. Trained on warped copies
   instead, it reaches **98.96%** with a train/test gap of **0.38 points** — the
@@ -305,46 +298,6 @@ Three examples were chosen to make a specific point visible:
   centre pixel's nine is the whole argument for `+=` over `=`.
 - The optimizer bench runs 60 steps, long enough for all three to arrive within a
   hair of each other — the same conclusion stage 3 reached on the real network.
-
-## Stage 8: augmentation on the CNN
-
-Stage 7 found that augmentation was the only remedy that clearly worked, but the
-ablation ran on the MLP. The CNN was the model with the actual problem — 100.00%
-training accuracy, the training set memorized outright — so it is the one worth
-retraining.
-
-```bash
-.venv/bin/python train.py --model cnn --augment --epochs 20 --tag aug
-```
-
-| | train acc | test acc | gap |
-|---|-----------|----------|-----|
-| CNN, 15 epochs | 100.00% | 98.33% | 1.67 |
-| **CNN + augmentation, 20 epochs** | 99.34% | **98.96%** | **0.38** |
-
-The gap closed by more than four fifths *and* accuracy rose. That is the
-difference between augmentation and the other two remedies: L2 and dropout buy
-generalization by giving up training fit, so the train column falls and the test
-column barely moves. Augmentation gives the model more to learn from, so it has
-less left to memorize.
-
-Head-to-head on the same 13,800 images, against the un-augmented CNN:
-
-```
-aug fixed      153  images the plain CNN got wrong
-aug broke       66  images the plain CNN got right
-both wrong      77  (0.56% of the test set)
-net gain        87  = 0.63 points
-```
-
-Note the ratio: 2.3 images fixed per image broken, against the 8.7:1 the CNN
-managed over the MLP. Late gains are grudging — at 98%+ the remaining errors are
-mostly the linguistically real pairs from stage 5, and they survive augmentation:
-ढ ↔ द (8), थ ↔ ध (7), ब ↔ व (6), ध ↔ घ (6). Hardest class is now **ध** at 96.3%
-recall. **क, ड, ण, ३** are perfect.
-
-The augmented model is exported alongside the rest, so the visualizer, the
-drawing tester and the agreement check all carry six models now.
 
 ## Setup
 

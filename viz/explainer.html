@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works — Devanagari net from scratch</title>
+<meta name="description" content="Every operation in a from-scratch NumPy convolutional network, stepped through one number at a time on examples small enough to check by hand.">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="explainer.css">
+</head>
+<body>
+<header>
+  <h1>Devanagari <span class="dim">·</span> how the network works</h1>
+  <div class="hdr-right">
+    <a class="badge" href="index.html">trace the real network</a>
+    <a class="badge" href="test.html">draw a character</a>
+  </div>
+</header>
+
+<div class="wrap">
+
+<section class="lede">
+  <h2>Nine operations, small enough to check by hand</h2>
+  <p>This network reads a 32×32 picture of a handwritten character and answers with one
+  of 46 letters. It gets there with a handful of operations repeated over and over, and
+  every one of them is simple enough to follow on paper — as long as the numbers are
+  small enough to fit in your head.</p>
+  <p>So each example below is a 5×5 image and a 3×3 filter, in whole numbers you can
+  multiply yourself. Press <b>step</b> and watch one number at a time get made. Beside
+  every step is the line from <code>layers.py</code> that performs it in the real
+  network, at full size, on 78,200 images.</p>
+  <p class="small">Nothing here is typed in: every value is computed in the browser from
+  those toy inputs. <code>explainer_check.py</code> pushes the identical inputs through
+  <code>layers.py</code> and asserts all 28 results agree — so this page cannot teach
+  something the repo does not do.</p>
+</section>
+
+<nav class="pipe" aria-label="the operations, in the order data passes through them">
+  <a class="stage" href="#bench-conv"><span class="sn">1</span><span class="st">Convolution</span><span class="sz">find a stroke</span></a>
+  <a class="stage" href="#bench-im2col"><span class="sn">2</span><span class="st">im2col</span><span class="sz">make it fast</span></a>
+  <a class="stage" href="#bench-relu"><span class="sn">3</span><span class="st">ReLU</span><span class="sz">drop negatives</span></a>
+  <a class="stage" href="#bench-pool"><span class="sn">4</span><span class="st">Max pool</span><span class="sz">keep the strongest</span></a>
+  <a class="stage" href="#bench-softmax"><span class="sn">5</span><span class="st">Softmax + loss</span><span class="sz">score the guess</span></a>
+  <a class="stage" href="#bench-backprop"><span class="sn">6</span><span class="st">Backprop</span><span class="sz">assign the blame</span></a>
+  <a class="stage" href="#bench-poolback"><span class="sn">7</span><span class="st">Pool backward</span><span class="sz">only the winner</span></a>
+  <a class="stage" href="#bench-col2im"><span class="sn">8</span><span class="st">col2im</span><span class="sz">gradients pile up</span></a>
+  <a class="stage" href="#bench-optim"><span class="sn">9</span><span class="st">Optimizers</span><span class="sz">take the step</span></a>
+</nav>
+
+<!-- ============ 1 ============ -->
+<section class="bench" id="bench-conv" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">1</span>
+    <h3>A small window slides over the picture</h3>
+    <span class="dir fwd">on the way in</span>
+  </div>
+  <p class="why">The network never looks at the whole image at once. It looks through a
+  3×3 window, scores what it sees, moves one pixel along and scores again. The same
+  filter is used at every position — which is why a stroke in the corner is recognised
+  by the same machinery as a stroke in the middle.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway"><b>Why it matters:</b> the first model in this project scored each
+  pixel in a fixed place, so a stroke shifted two pixels landed on the wrong weights
+  entirely. A sliding window has no fixed place. That one change is worth four points of
+  accuracy on <b>a quarter of the parameters</b>.</p>
+</section>
+
+<!-- ============ 2 ============ -->
+<section class="bench" id="bench-im2col" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">2</span>
+    <h3>Nine windows become one matrix multiply</h3>
+    <span class="dir fwd">on the way in</span>
+  </div>
+  <p class="why">Sliding a window in a Python loop is correct and hopelessly slow. So
+  <code>im2col</code> lays every window out as a column of one big matrix and the entire
+  convolution becomes a single multiply. The surprise is <strong>how</strong> the matrix
+  gets built: not window by window, but one filter position at a time — nine slice
+  copies and it is done.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway"><b>Worth remembering:</b> same arithmetic, same answers, about 9×
+  the memory for about 100× the speed. The browser version of this network skips im2col
+  and convolves directly — there is no BLAS in a browser to hand the big multiply to,
+  and it has exactly one image to classify. <b>im2col was always a performance device,
+  never maths.</b></p>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="bench" id="bench-relu" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">3</span>
+    <h3>Negatives are thrown away</h3>
+    <span class="dir fwd">on the way in</span>
+  </div>
+  <p class="why">One line of code, and the network would be useless without it. ReLU is
+  what stops a stack of layers from collapsing into a single layer — and the mask it
+  keeps here decides, later, which gradients are allowed back through.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="bench" id="bench-pool" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">4</span>
+    <h3>Keep the strongest, drop the rest</h3>
+    <span class="dir fwd">on the way in</span>
+  </div>
+  <p class="why">Four pixels go in, one comes out: whichever was largest. The picture
+  gets smaller and the network stops caring precisely where inside each little square
+  the signal sat — so the same character drawn a pixel higher still reads the same.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway"><b>Keep an eye on the third grid.</b> Remembering <i>which</i>
+  pixel won looks like bookkeeping. It is the entire backward pass of this layer, and
+  bench 7 is nothing but that note being read back.</p>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="bench" id="bench-softmax" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">5</span>
+    <h3>Turning scores into an answer, and an answer into a mistake</h3>
+    <span class="dir neutral">the turning point</span>
+  </div>
+  <p class="why">By now the network has one raw score per letter. Softmax turns those
+  into probabilities, cross-entropy measures how wrong they were, and the derivative of
+  the two together collapses into a single subtraction — which is where the entire
+  backward pass begins.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="bench" id="bench-backprop" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">6</span>
+    <h3>Working out who was to blame</h3>
+    <span class="dir bwd">on the way back</span>
+  </div>
+  <p class="why">This is the half most explanations skip. A whole network — three
+  inputs, two hidden units, two answers — makes a wrong guess, and the error walks
+  backwards through it, each layer working out how much of the mistake belongs to each
+  of its own numbers. Watch hidden unit 0: it is switched off, and that fact silences
+  its gradient twice on the way down.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway bwd"><b>The rule, in one line:</b> a weight's blame is <i>what came
+  in</i> times <i>the error going out</i>; a value's blame is the error sent back
+  through the same weights it travelled forward through. Every layer in
+  <code>layers.py</code> is a variation on those two sentences.</p>
+</section>
+
+<!-- ============ 7 ============ -->
+<section class="bench" id="bench-poolback" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">7</span>
+    <h3>Only the winner gets the gradient</h3>
+    <span class="dir bwd">on the way back</span>
+  </div>
+  <p class="why">Pooling discarded three numbers out of every four. So when a correction
+  arrives, the layer reads back the note it made on the way in and hands the whole
+  correction to the pixel that won. The other three get nothing at all.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway bwd"><b>This is why gradient checking was hard.</b> Max pool is a
+  switch, not a slope. Nudge an input enough to change which pixel wins and the measured
+  answer jumps rather than slopes — so a kinked model has to be judged by how many
+  entries disagree, not by the worst one.</p>
+</section>
+
+<!-- ============ 8 ============ -->
+<section class="bench" id="bench-col2im" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">8</span>
+    <h3>A pixel used nine times gets nine gradients</h3>
+    <span class="dir bwd">on the way back</span>
+  </div>
+  <p class="why">The quietest bug in the whole repo lives here. Because windows overlap,
+  one pixel feeds many of them, and on the way back every one of those windows sends
+  something to it. They have to be <strong>added</strong>, not overwritten.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway bwd"><b>Why it is so dangerous:</b> writing <code>=</code> instead
+  of <code>+=</code> leaves the forward pass perfect and the network still training —
+  just worse, with no error anywhere. Nothing but a gradient check finds it, which is
+  why this project checks every gradient before it trains.</p>
+</section>
+
+<!-- ============ 9 ============ -->
+<section class="bench" id="bench-optim" tabindex="-1">
+  <div class="bench-hd">
+    <span class="bench-no">9</span>
+    <h3>Three ways to walk downhill</h3>
+    <span class="dir neutral">the update</span>
+  </div>
+  <p class="why">Backprop said which way each number should move. The optimizer decides
+  how far. Here are all three from <code>optim.py</code> — plain SGD, momentum and Adam
+  — set loose on the same narrow valley from the same starting point, with the same
+  gradients available to each.</p>
+  <div class="stage-area"></div>
+  <div class="narr"><div class="say"></div><div class="srcline"></div></div>
+  <div class="stepbar"></div>
+  <p class="takeaway"><b>The finding this reproduces:</b> on the real network, SGD,
+  momentum and Adam landed at 93.41%, 94.36% and 94.02% — within a point of each other.
+  Momentum reached plain SGD's <i>final</i> accuracy around epoch 8. <b>The optimizer
+  bought speed, not a better answer.</b></p>
+</section>
+
+<section class="outro">
+  <h3>Now watch it happen for real</h3>
+  <p>Everything above was a 5×5 toy. These three run the actual trained network: 70,446
+  parameters, 32×32 images, 46 letters, 98.96% of a 13,800-image test set correct.</p>
+  <div class="cards">
+    <a href="index.html">
+      <span class="ct">Step through the real forward and backward pass</span>
+      <span class="cd">The same operations on real tensors, with the live line of
+      <code>layers.py</code> highlighted as it executes and every input, output,
+      parameter and gradient drawn as a heatmap.</span>
+    </a>
+    <a href="test.html">
+      <span class="ct">Draw a character and see it classified</span>
+      <span class="cd">Your handwriting, through a forward pass rewritten in plain
+      JavaScript. Then send the drawing to the tracer and step through your own
+      character.</span>
+    </a>
+    <a href="check.html">
+      <span class="ct">Check the JavaScript against NumPy</span>
+      <span class="cd">The browser's forward pass re-run on 24 real test images and
+      compared against the logits NumPy produced from the same weights.</span>
+    </a>
+  </div>
+</section>
+
+</div>
+
+<script src="explainer_math.js"></script>
+<script src="explainer.js"></script>
+</body>
+</html>

@@ -1,0 +1,160 @@
+/* Explainer page. Inherits the design tokens in style.css (:root).
+
+   One rule governs colour here: --fwd (green) is the way IN, --bwd (red) is
+   the way BACK. Every grid, arrow and narration line is keyed to whichever
+   direction it belongs to, so the reader can tell at a glance whether they
+   are watching a prediction being made or a mistake being corrected. */
+
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+
+/* ---- page intro ---- */
+.lede{padding:40px 0 10px;border-bottom:1px solid var(--line)}
+.lede h2{font-size:27px;line-height:1.25;margin:0 0 14px;font-weight:600;
+  letter-spacing:-.3px;max-width:19ch}
+.lede p{margin:0 0 11px;max-width:68ch;color:#c3cad8;font-size:15px}
+.lede .small{font-size:13.5px;color:var(--dim);max-width:66ch}
+.lede code{font-family:var(--mono);font-size:.93em;color:var(--accent)}
+
+/* ---- the pipeline map at the top ---- */
+.pipe{display:flex;align-items:stretch;gap:0;overflow-x:auto;margin:22px 0 34px;
+  padding-bottom:4px}
+.pipe .stage{min-width:98px;border:1px solid var(--line);background:var(--panel);
+  padding:9px 11px;text-decoration:none;color:var(--fg);display:block}
+.pipe .stage:first-child{border-radius:8px 0 0 8px}
+.pipe .stage:last-child{border-radius:0 8px 8px 0}
+.pipe .stage + .stage{border-left:none}
+.pipe .stage .sn{font-size:11px;color:var(--dim);font-family:var(--mono)}
+.pipe .stage .st{font-size:12.5px;margin-top:3px}
+.pipe .stage .sz{font-size:10.5px;color:var(--dim);font-family:var(--mono);margin-top:4px}
+.pipe a.stage:hover{background:#1b2435;border-color:var(--accent)}
+.pipe a.stage:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* ---- a bench: one operation, animated ---- */
+.bench{padding:34px 0;border-bottom:1px solid var(--line)}
+.bench-hd{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.bench-no{font-family:var(--mono);font-size:12px;color:var(--dim);
+  border:1px solid var(--line);border-radius:4px;padding:2px 7px}
+.bench h3{font-size:19px;margin:0;font-weight:600;letter-spacing:-.2px}
+.bench .dir{font-size:11.5px;font-family:var(--mono);padding:2px 8px;border-radius:999px}
+.dir.fwd{color:var(--fwd);border:1px solid #1e5c38;background:#10241a}
+.dir.bwd{color:var(--bwd);border:1px solid #6d2334;background:#2a1118}
+.dir.neutral{color:var(--dim);border:1px solid var(--line)}
+.bench .why{margin:9px 0 0;max-width:72ch;color:#c3cad8;font-size:14.5px}
+.bench .why strong{color:var(--fg);font-weight:600}
+
+/* stage = where the grids live */
+.stage-area{margin-top:18px;background:#12151d;border:1px solid var(--line);
+  border-radius:10px;padding:20px 18px 14px;overflow-x:auto}
+.flowrow{display:flex;align-items:center;gap:18px;min-width:max-content}
+.flowrow.wrapline{flex-wrap:wrap;row-gap:22px}
+.op{color:var(--dim);font-size:20px;font-family:var(--mono);padding:0 2px;
+  align-self:center;margin-top:14px}
+.op.fwd{color:var(--fwd)} .op.bwd{color:var(--bwd)}
+
+/* a labelled matrix */
+.mat{display:inline-block}
+.mat .mlabel{font-size:11.5px;color:var(--dim);font-family:var(--mono);
+  margin-bottom:6px;white-space:nowrap}
+.mat .mlabel b{color:var(--fg);font-weight:600}
+.cells{display:grid;gap:2px}
+.cell{width:34px;height:30px;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;
+  background:var(--panel2);border:1px solid #20242f;border-radius:3px;
+  color:#aeb6c6;transition:background .12s,border-color .12s,color .12s}
+.cell.wide{width:46px}
+.cell.narrow{width:27px;font-size:11.5px}
+.cell.ink{color:var(--fg)}
+.cell.zero{color:#555c6c}
+/* highlight roles */
+.cell.win{border-color:var(--fwd);background:#132a1e;color:#d8ffe8}
+.cell.src{border-color:var(--accent);background:#17233a;color:#dce8ff}
+.cell.out{border-color:var(--warm);background:#2a1d10;color:#ffe0c2}
+.cell.grad{border-color:var(--bwd);background:#2a1118;color:#ffd9e0}
+.cell.dead{opacity:.32}
+.cell.pulse{animation:pop .22s ease-out}
+@keyframes pop{from{transform:scale(.82)}to{transform:scale(1)}}
+
+/* row/column headings around a matrix */
+.cell.axis{background:none;border:none;color:var(--dim);font-size:11px;
+  width:auto;min-width:18px;padding:0 4px}
+
+/* probability bars: numbers alone do not show how lopsided a softmax is */
+.barsblock{min-width:210px}
+.bars{display:grid;gap:4px}
+.barrow{display:grid;grid-template-columns:22px 1fr 58px;align-items:center;gap:8px}
+.barrow .bglyph{font-size:15px;color:#aeb6c6;text-align:center}
+.barrow .btrack{height:14px;background:var(--panel2);border:1px solid #20242f;
+  border-radius:3px;overflow:hidden}
+.barrow .btrack i{display:block;height:100%;background:#3b4860;
+  transition:width .18s ease-out}
+.barrow .bval{font-family:var(--mono);font-size:11.5px;color:#aeb6c6;
+  font-variant-numeric:tabular-nums;text-align:right}
+.barrow.barwin .bglyph,.barrow.barwin .bval{color:#d8ffe8}
+.barrow.barwin .btrack{border-color:var(--fwd)}
+.barrow.barwin .btrack i{background:#2f7d52}
+.barrow.bargrad .bglyph,.barrow.bargrad .bval{color:#ffd9e0}
+.barrow.bargrad .btrack{border-color:var(--bwd)}
+.barrow.bargrad .btrack i{background:#8d3348}
+@media (prefers-reduced-motion:reduce){ .barrow .btrack i{transition:none} }
+
+/* narration + the real source line */
+.narr{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);
+  gap:18px;margin-top:16px;align-items:start}
+.say{font-size:15px;line-height:1.55;min-height:3em;color:#dfe4ee}
+.say .num{font-family:var(--mono);color:var(--warm);font-variant-numeric:tabular-nums}
+.say .hl{color:var(--accent);font-family:var(--mono)}
+.say .gl{color:var(--bwd);font-family:var(--mono)}
+.say .ok{color:var(--fwd);font-family:var(--mono)}
+.say em{color:var(--fg);font-style:normal;font-weight:600}
+.srcline{background:var(--panel);border:1px solid var(--line);border-radius:7px;
+  padding:9px 11px;font-family:var(--mono);font-size:12px;overflow-x:auto}
+.srcline .where{color:var(--dim);font-size:11px;display:block;margin-bottom:5px}
+.srcline pre{margin:0;color:#cfd6e4;white-space:pre}
+.srcline .k{color:#c792ea} .srcline .s{color:#7fdbca} .srcline .c{color:#7f899e}
+
+/* controls */
+.stepbar{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+.stepbar button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+  border-radius:6px;padding:5px 10px;font-size:12.5px;cursor:pointer}
+.stepbar button:hover:not(:disabled){background:#242a38;border-color:#38405280}
+.stepbar button:disabled{opacity:.4;cursor:default}
+.stepbar button.primary{background:#1b3a66;border-color:#2d5a9e;color:#dce8ff}
+.stepbar button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.stepbar .count{font-family:var(--mono);font-size:12px;color:var(--dim);
+  font-variant-numeric:tabular-nums;margin-left:2px}
+.stepbar input[type=range]{flex:1;min-width:120px;max-width:300px;accent-color:var(--accent)}
+
+/* takeaway line under a bench */
+.takeaway{margin:16px 0 0;padding:11px 14px;border-left:2px solid var(--accent);
+  background:#141a25;font-size:14px;color:#cfd6e4;max-width:78ch}
+.takeaway.bwd{border-left-color:var(--bwd)}
+.takeaway b{color:var(--fg)}
+
+/* loss-surface canvas for the optimizer bench */
+.surface{display:block;background:#0d1016;border:1px solid var(--line);border-radius:8px}
+.legend{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap}
+.legend span{font-size:12px;font-family:var(--mono);display:flex;align-items:center;gap:6px}
+.legend i{width:16px;height:3px;border-radius:2px;display:inline-block}
+
+/* closing links */
+.outro{padding:34px 0 60px}
+.outro h3{font-size:18px;margin:0 0 6px}
+.outro p{color:#c3cad8;max-width:70ch;margin:0 0 18px;font-size:14.5px}
+.cards{display:flex;gap:12px;flex-wrap:wrap}
+.cards a{flex:1 1 230px;background:var(--panel);border:1px solid var(--line);
+  border-radius:9px;padding:14px 15px;text-decoration:none;color:var(--fg)}
+.cards a:hover{border-color:var(--accent);background:#1b2435}
+.cards a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cards .ct{font-size:14px;font-weight:600}
+.cards .cd{font-size:12.5px;color:var(--dim);margin-top:5px;line-height:1.45}
+
+@media (max-width:860px){
+  .narr{grid-template-columns:1fr}
+  .lede h2{font-size:23px;max-width:none}
+  .cell{width:30px;height:27px;font-size:11.5px}
+  .cell.wide{width:40px}
+}
+@media (prefers-reduced-motion:reduce){
+  .cell{transition:none}
+  .cell.pulse{animation:none}
+}
