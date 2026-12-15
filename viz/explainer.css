@@ -23,9 +23,10 @@
 .pipe .stage:first-child{border-radius:8px 0 0 8px}
 .pipe .stage:last-child{border-radius:0 8px 8px 0}
 .pipe .stage + .stage{border-left:none}
-.pipe .stage .sn{font-size:11px;color:var(--dim);font-family:var(--mono)}
-.pipe .stage .st{font-size:12.5px;margin-top:3px}
-.pipe .stage .sz{font-size:10.5px;color:var(--dim);font-family:var(--mono);margin-top:4px}
+.pipe .stage .sn{display:block;font-size:11px;color:var(--dim);font-family:var(--mono)}
+.pipe .stage .st{display:block;font-size:12.5px;margin-top:3px}
+.pipe .stage .sz{display:block;font-size:10.5px;color:var(--dim);
+  font-family:var(--mono);margin-top:4px}
 .pipe a.stage:hover{background:#1b2435;border-color:var(--accent)}
 .pipe a.stage:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 
@@ -145,8 +146,9 @@
   border-radius:9px;padding:14px 15px;text-decoration:none;color:var(--fg)}
 .cards a:hover{border-color:var(--accent);background:#1b2435}
 .cards a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.cards .ct{font-size:14px;font-weight:600}
-.cards .cd{font-size:12.5px;color:var(--dim);margin-top:5px;line-height:1.45}
+.cards .ct{display:block;font-size:14px;font-weight:600}
+.cards .cd{display:block;font-size:12.5px;color:var(--dim);margin-top:5px;
+  line-height:1.45}
 
 @media (max-width:860px){
   .narr{grid-template-columns:1fr}
